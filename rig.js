@@ -347,4 +347,4 @@ export function turnRoot(sk, doc, t, r, c) {
   const moved = add(c, qrot(r, sub(at, c)));
   return [...sub(moved, sk.restT[j0]), ...qnorm(qmul(r, v.slice(3, 7)))];
 }
-export { qfromto, qmul, qaxis, qrot, sub, add, norm, cross, RAD };
+export { qfromto, qmul, qaxis, qrot, sub, add, scl, norm, cross, RAD };

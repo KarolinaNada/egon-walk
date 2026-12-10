@@ -13,7 +13,28 @@ import { makeVideo } from "./video.js";
 const $ = (id) => document.getElementById(id);
 // as an app on the iPad's home screen: every file kept for use without internet (sw.js). Where that is not allowed
 // (inside another page) it quietly does nothing.
-try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {}); } catch (e) { /* fine */ }
+// updates arrive by themselves (Planning's wish 2026-12-10): when a newer copy has been fetched and taken over, the
+// open app reloads once with it, so she never has to close and reopen twice. The very first visit does not reload.
+try {
+  if ("serviceWorker" in navigator) {
+    const hadOne = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadOne || reloaded) return;
+      reloaded = true;
+      // just opened: reload at once. Later (she may be working, a film may be loaded): a button, she taps when ready
+      if (performance.now() < 15000) { location.reload(); return; }
+      const b = document.createElement("button");
+      b.id = "newVersion"; b.textContent = "New version - tap to update";
+      b.addEventListener("click", () => location.reload());
+      document.body.appendChild(b);
+    });
+    navigator.serviceWorker.register("./sw.js").then((r) => {
+      r.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); });
+    }).catch(() => {});
+  }
+} catch (e) { /* fine */ }
 const query = new URLSearchParams(location.search);
 const KEY = "egon_walk_v1", KEY2 = "egon_walk_v2", KEYMODE = "egon_walk_mode";
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -244,6 +265,11 @@ const HANDLES = [
   { id: "legFR", leg: "FR", label: "Front right leg", kind: "leg", side: "R", ch: ["paw:FR"] },
   { id: "legHL", leg: "HL", label: "Hind left leg", kind: "leg", side: "L", ch: ["paw:HL"] },
   { id: "legHR", leg: "HR", label: "Hind right leg", kind: "leg", side: "R", ch: ["paw:HR"] },
+  // the paw by itself (her wish 2026-12-10): a bubble in front of the toes, outside the leg; the leg stays still
+  { id: "tipFL", leg: "FL", label: "Front left paw tip", kind: "tip", side: "L", ch: ["paw:FL"] },
+  { id: "tipFR", leg: "FR", label: "Front right paw tip", kind: "tip", side: "R", ch: ["paw:FR"] },
+  { id: "tipHL", leg: "HL", label: "Hind left paw tip", kind: "tip", side: "L", ch: ["paw:HL"] },
+  { id: "tipHR", leg: "HR", label: "Hind right paw tip", kind: "tip", side: "R", ch: ["paw:HR"] },
   { id: "earL", label: "Left ear", kind: "bone", bone: "bone_8", side: "L", small: true },
   { id: "earR", label: "Right ear", kind: "bone", bone: "Head_3", side: "R", small: true },
 ];
@@ -263,6 +289,13 @@ function handlePos(h, o) {
   }
   if (h.kind === "paw") return o.paws[h.id];
   if (h.kind === "leg") return o.WP[sk.legs[h.leg][2]];
+  if (h.kind === "tip") {         // in front of the toes, a little outside: far enough from the paw bubble for a pen
+    const toe = o.WP[sk.toes[h.leg]], paw = o.WP[sk.legs[h.leg][3]];
+    let f = Rig.sub(P("Spine_3"), P("Spine_0")); f = Rig.norm([f[0], 0, f[2]]);
+    const out = Rig.scl(Rig.norm(Rig.cross([0, 1, 0], f)), h.side === "L" ? 1 : -1);
+    let d = Rig.sub(toe, paw); d = Rig.norm([d[0], 0, d[2]]);
+    return Rig.add(Rig.add(toe, Rig.scl(Rig.norm(Rig.add(d, f)), 0.09)), Rig.scl(out, 0.05));
+  }
   return P(h.bone);
 }
 function channelsOf(h) { return h.ch || ["bone:" + h.bone]; }
@@ -272,7 +305,7 @@ function startPosing() {
     HANDLES.push({ id: "b_" + n, label: PLAIN[n] || n, kind: "bone", bone: n, small: true, every: true });
   for (const h of HANDLES) {
     const el = document.createElement("div");
-    el.className = "hd" + (h.side ? " " + h.side : "") + (h.small ? " small" : "") + (h.kind === "leg" ? " leg" : "");
+    el.className = "hd" + (h.side ? " " + h.side : "") + (h.small ? " small" : "") + (h.kind === "leg" ? " leg" : "") + (h.kind === "tip" ? " tip" : "");
     el.innerHTML = "<b></b>";
     el.querySelector("b").textContent = h.label;
     el.addEventListener("pointerdown", (e) => grab(e, h));
@@ -333,6 +366,7 @@ function hintText() {
   const what = picked.label;
   if (picked.kind === "bone") return what + ": drag to turn it.";
   if (picked.kind === "leg") return what + ": drag it forward or back; the paw stays where it is.";
+  if (picked.kind === "tip") return what + ": the paw by itself. Drag up or down to tilt it, left or right to bend the toes; the leg stays.";
   if (turnMode) {
     if (picked.kind === "paw") return what + " paw by itself: drag up or down to tilt it, left or right to bend the toes.";
     return what + ": drag to turn it. (Tap Turn to go back to Move.)";
@@ -421,17 +455,17 @@ function onMove(e) {
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
   if (!drag.moved) { undoStack.push(drag.start); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; drag.moved = true; }
   const base = Rig.fromText2(drag.start), t = drag.t, h = drag.h;
-  const turning = (turnMode && h.kind !== "leg") || h.kind === "bone";
+  const turning = (turnMode && h.kind !== "leg") || h.kind === "bone" || h.kind === "tip";
   if (turning) {
     // a turn: left / right about the screen's up, up / down about the screen's side
     const camQ = camera.quaternion, side = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camQ);
     const r = Rig.qmul(Rig.qaxis([up.x, up.y, up.z], dx * 0.5 * Rig.RAD), Rig.qaxis([side.x, side.y, side.z], dy * 0.5 * Rig.RAD));
-    if (h.kind === "paw") {
-      const v = Rig.value(sk, base, "paw:" + h.id, t);
+    if (h.kind === "paw" || h.kind === "tip") {
+      const id = h.leg || h.id, v = Rig.value(sk, base, "paw:" + id, t);
       v[5] = Math.max(-70, Math.min(70, (v[5] || 0) - dy * 0.5));
       v[4] = Math.max(-60, Math.min(60, v[4] + dx * 0.4));
-      Rig.setKey(base, "paw:" + h.id, t, v);
+      Rig.setKey(base, "paw:" + id, t, v);
     } else if (h.kind === "root" || h.kind === "hips") {
       Rig.setKey(base, "root", t, Rig.turnRoot(sk, base, t, r, handlePos(HANDLES[0], drag.o)));
     } else {
