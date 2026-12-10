@@ -239,6 +239,11 @@ const HANDLES = [
   { id: "FR", label: "Front right", kind: "paw", side: "R", ch: ["paw:FR"] },
   { id: "HL", label: "Hind left", kind: "paw", side: "L", ch: ["paw:HL"] },
   { id: "HR", label: "Hind right", kind: "paw", side: "R", ch: ["paw:HR"] },
+  // the leg by itself (her wish 2026-12-10): a bubble on the wrist / hock; the paw stays where it is
+  { id: "legFL", leg: "FL", label: "Front left leg", kind: "leg", side: "L", ch: ["paw:FL"] },
+  { id: "legFR", leg: "FR", label: "Front right leg", kind: "leg", side: "R", ch: ["paw:FR"] },
+  { id: "legHL", leg: "HL", label: "Hind left leg", kind: "leg", side: "L", ch: ["paw:HL"] },
+  { id: "legHR", leg: "HR", label: "Hind right leg", kind: "leg", side: "R", ch: ["paw:HR"] },
   { id: "earL", label: "Left ear", kind: "bone", bone: "bone_8", side: "L", small: true },
   { id: "earR", label: "Right ear", kind: "bone", bone: "Head_3", side: "R", small: true },
 ];
@@ -257,6 +262,7 @@ function handlePos(h, o) {
     case "tail": return P(Rig.CHAINS.tail.end);
   }
   if (h.kind === "paw") return o.paws[h.id];
+  if (h.kind === "leg") return o.WP[sk.legs[h.leg][2]];
   return P(h.bone);
 }
 function channelsOf(h) { return h.ch || ["bone:" + h.bone]; }
@@ -266,7 +272,7 @@ function startPosing() {
     HANDLES.push({ id: "b_" + n, label: PLAIN[n] || n, kind: "bone", bone: n, small: true, every: true });
   for (const h of HANDLES) {
     const el = document.createElement("div");
-    el.className = "hd" + (h.side ? " " + h.side : "") + (h.small ? " small" : "");
+    el.className = "hd" + (h.side ? " " + h.side : "") + (h.small ? " small" : "") + (h.kind === "leg" ? " leg" : "");
     el.innerHTML = "<b></b>";
     el.querySelector("b").textContent = h.label;
     el.addEventListener("pointerdown", (e) => grab(e, h));
@@ -326,8 +332,9 @@ function hintText() {
   if (!picked) return "Tap a circle to pick a part. One finger on empty space turns the view, two fingers zoom.";
   const what = picked.label;
   if (picked.kind === "bone") return what + ": drag to turn it.";
+  if (picked.kind === "leg") return what + ": drag it forward or back; the paw stays where it is.";
   if (turnMode) {
-    if (picked.kind === "paw") return what + " paw: drag up or down to fold the wrist, left or right to bend the toes.";
+    if (picked.kind === "paw") return what + " paw by itself: drag up or down to tilt it, left or right to bend the toes.";
     return what + ": drag to turn it. (Tap Turn to go back to Move.)";
   }
   if (picked.kind === "paw") return what + " paw: drag it where you want it; the leg follows.";
@@ -414,7 +421,7 @@ function onMove(e) {
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
   if (!drag.moved) { undoStack.push(drag.start); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; drag.moved = true; }
   const base = Rig.fromText2(drag.start), t = drag.t, h = drag.h;
-  const turning = turnMode || h.kind === "bone";
+  const turning = (turnMode && h.kind !== "leg") || h.kind === "bone";
   if (turning) {
     // a turn: left / right about the screen's up, up / down about the screen's side
     const camQ = camera.quaternion, side = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ);
@@ -422,7 +429,7 @@ function onMove(e) {
     const r = Rig.qmul(Rig.qaxis([up.x, up.y, up.z], dx * 0.5 * Rig.RAD), Rig.qaxis([side.x, side.y, side.z], dy * 0.5 * Rig.RAD));
     if (h.kind === "paw") {
       const v = Rig.value(sk, base, "paw:" + h.id, t);
-      v[3] = Math.max(-60, Math.min(140, v[3] - dy * 0.5));
+      v[5] = Math.max(-70, Math.min(70, (v[5] || 0) - dy * 0.5));
       v[4] = Math.max(-60, Math.min(60, v[4] + dx * 0.4));
       Rig.setKey(base, "paw:" + h.id, t, v);
     } else if (h.kind === "root" || h.kind === "hips") {
@@ -441,6 +448,12 @@ function onMove(e) {
       v[0] = drag.at[0] + d[0]; v[1] = drag.at[1] + d[1]; v[2] = drag.at[2] + d[2];
       if (base.g) v[1] = Math.max(v[1], sk.ground[h.id[0]]);
       Rig.setKey(base, "paw:" + h.id, t, v);
+    } else if (h.kind === "leg") {
+      const v = Rig.value(sk, base, "paw:" + h.leg, t);
+      const paw = drag.o.paws[h.leg];
+      const W = [drag.at[0] + d[0], drag.at[1] + d[1], drag.at[2] + d[2]];
+      v[3] = Rig.foldFor(sk, h.leg, paw, W);
+      Rig.setKey(base, "paw:" + h.leg, t, v);
     } else if (h.kind === "root") {
       const v = Rig.value(sk, base, "root", t);
       Rig.setKey(base, "root", t, [v[0] + d[0], v[1] + d[1], v[2] + d[2], ...v.slice(3)]);

@@ -7,7 +7,9 @@
 // loops by itself (the last picture runs into the first). The channels:
 //   "root"         the whole dog: [x, y, z] moved (m) and [qx, qy, qz, qw] turned
 //   "paw:FL" ..    a paw: [x, y, z] where it is (m, Egon's own space: up = +Y, nose = +Z, his left = +X),
-//                  the wrist / hock fold (degrees) and the toes (degrees, + = up). The leg follows (walk.js solveLeg).
+//                  the wrist / hock fold (degrees), the toes (degrees, + = up) and the paw's own tilt (degrees, + = toes
+//                  up; her wish 2026-12-10: the paw by itself). The leg follows (walk.js solveLeg). Walks saved before
+//                  the tilt have 5 numbers here: the 6th counts as 0.
 //   "bone:<name>"  any other bone turned: [qx, qy, qz, qw], a turn in Egon's own space (as Blender's turn() in
 //                  rig_tripo_animal.py), so mirroring is plain
 // The shoulder blades are left to the leg solver (they swing with the front legs).
@@ -51,7 +53,7 @@ function rest(sk, ch) {
   if (ch === "root") return [0, 0, 0, 0, 0, 0, 1];
   if (ch.startsWith("paw:")) {
     const leg = ch.slice(4), p = sk.restWP[sk.legs[leg][3]];
-    return [p[0], sk.ground[leg[0]], p[2], 0, 0];
+    return [p[0], sk.ground[leg[0]], p[2], 0, 0, 0];
   }
   return [0, 0, 0, 1];
 }
@@ -59,8 +61,10 @@ const DOWN = 0.003;                    // a paw this near the ground (m) is down
 const QAT = (ch) => (ch === "root" ? 3 : ch.startsWith("bone:") ? 0 : -1);   // where a quaternion starts, if any
 
 export function value(sk, doc, ch, t) {
-  const keys = doc.ch[ch];
+  let keys = doc.ch[ch];
   if (!keys || !keys.length) return rest(sk, ch);
+  const R0 = rest(sk, ch);
+  if (keys.some((k) => k.v.length < R0.length)) keys = keys.map((k) => ({ t: k.t, v: k.v.concat(R0.slice(k.v.length)) }));
   if (keys.length === 1) return keys[0].v.slice();
   const n = keys.length, fm = ((t % 1) + 1) % 1;
   let i = n - 1;
@@ -116,6 +120,11 @@ export function evalDoc(sk, doc, t) {
     const wide = dot(sub(P, WP[l0]), side) - (sk.restWP[l3][0] - sk.restWP[l0][0]);
     const r = solveLeg(sk, R, T, WR, WP, leg, P, v[3], wide, f, rootD);
     miss = Math.max(miss, r.miss);
+    if (v[5]) {                        // the paw tilted by itself
+      const l3 = sk.legs[leg][3], pa = sk.parent[l3];
+      R[l3] = qmul(qinv(WR[pa]), qmul(qaxis(r.n, -v[5] * RAD), WR[l3]));
+      fk(sk, R, T, WR, WP, l3);
+    }
     if (v[4]) {                        // the toes
       const l4 = sk.toes[leg], pa = sk.parent[l4];
       R[l4] = qmul(qinv(WR[pa]), qmul(qaxis(r.n, -v[4] * RAD), WR[l4]));
@@ -174,7 +183,7 @@ export function mirrorPose(vals) {
   for (const ch in vals) {
     const v = vals[ch];
     if (ch === "root") out.root = [-v[0], v[1], v[2], ...qmirror(v.slice(3, 7))];
-    else if (ch.startsWith("paw:")) out["paw:" + MIRROR[ch.slice(4)]] = [-v[0], v[1], v[2], v[3], v[4]];
+    else if (ch.startsWith("paw:")) out["paw:" + MIRROR[ch.slice(4)]] = [-v[0], ...v.slice(1)];
     else {
       const n = ch.slice(5), m = MIRROR[n] || n;
       let q;
@@ -221,7 +230,7 @@ export function fromWalk(sk, p) {
     }
     for (let f = 0; f < frames; f++) if (!down[f]) want.add(f);
     if (!want.size) want.add(0);
-    for (const f of want) { const L = all[f].legs[leg]; setKey(doc, "paw:" + leg, f / frames, [...L.P, L.bend, 0]); }
+    for (const f of want) { const L = all[f].legs[leg]; setKey(doc, "paw:" + leg, f / frames, [...L.P, L.bend, 0, 0]); }
   }
   return doc;
 }
@@ -316,6 +325,15 @@ export function reach(sk, doc, t, chain, target) {
   const out = {};
   for (const n of chain.bones) out["bone:" + n] = fromLocal(sk, sk.byName[n], R[sk.byName[n]]);
   return out;
+}
+// the leg by itself: the fold that brings the wrist / hock nearest to W, the paw staying at P (as solveLeg places it)
+export function foldFor(sk, leg, P, W) {
+  const rp = sk.restWP[sk.legs[leg][3]], rw = sk.restWP[sk.legs[leg][2]];
+  const r = sub(rw, rp), a0 = Math.atan2(r[1], -r[2]);
+  const a1 = Math.atan2(W[1] - P[1], -(W[2] - P[2]));
+  let d = (a1 - a0) / RAD;
+  while (d > 180) d -= 360; while (d < -180) d += 360;
+  return Math.max(-80, Math.min(150, d));
 }
 // turn one bone by the world turn r (about its own joint)
 export function turnBone(sk, doc, t, name, r) {
