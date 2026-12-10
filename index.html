@@ -80,6 +80,10 @@
   .hd b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 2px); font: 600 12px/1 -apple-system, "Segoe UI", sans-serif;
     color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; pointer-events: none; }
   .hd.small b { display: none; } .hd.small.on b { display: block; }
+  /* "Small circles" (her wish: she works with a pen) */
+  body.pen .hd { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-width: 2px; }
+  body.pen .hd.small { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+  body.pen .hd b { font-size: 11px; }
   /* the timeline over one step */
   #tl { position: relative; flex: 1 1 auto; height: 52px; min-width: 120px; touch-action: none; border-radius: 10px;
     background: rgba(29, 33, 36, 0.85); }
@@ -155,6 +159,7 @@
         <button id="sGhost" class="small">Ghosts</button>
         <button id="sAll" class="small">Every bone</button>
         <button id="sGround" class="small on">Keep planted paws on the ground</button>
+        <button id="sPen" class="small">Small circles (for a pen)</button>
       </div>
     </div>
 
@@ -193,7 +198,7 @@
     </div>
 
     <h2>Keep it</h2>
-    <div class="two"><button id="copy">Copy my walk</button></div>
+    <div class="two"><button id="copy">Copy my walk</button><button id="saveFile" style="display:none">Save as a file</button></div>
     <div id="msg"></div>
     <textarea id="out" readonly placeholder="Your walk as text appears here."></textarea>
     <h2>Paste a walk</h2>

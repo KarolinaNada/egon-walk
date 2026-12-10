@@ -30,7 +30,8 @@ if (query.get("walk")) mode = query.get("walk").startsWith("EGONWALK2") ? "pose"
 if (query.get("walk") && mode === "sliders") walk = fromText(query.get("walk"));
 function setMode(m) {
   mode = m;
-  document.body.className = "mode-" + m;
+  document.body.classList.remove("mode-pose", "mode-sliders");
+  document.body.classList.add("mode-" + m);
   $("tabPose").classList.toggle("on", m === "pose");
   $("tabSliders").classList.toggle("on", m === "sliders");
   store.set(KEYMODE, m);
@@ -378,6 +379,10 @@ $("sBones").addEventListener("click", () => { showBones = !showBones; refreshBut
 $("sGhost").addEventListener("click", () => { showGhosts = !showGhosts; refreshButtons(); });
 $("sAll").addEventListener("click", () => { everyBone = !everyBone; refreshButtons(); });
 $("sGround").addEventListener("click", () => change(() => { doc.g = !doc.g; }));
+// smaller circles for a pen (remembered)
+const setPen = (on) => { document.body.classList.toggle("pen", on); $("sPen").classList.toggle("on", on); store.set("egon_pen", on ? "1" : "0"); };
+setPen(store.get("egon_pen") !== "0");
+$("sPen").addEventListener("click", () => setPen(!document.body.classList.contains("pen")));
 function say(t) { $("msg").textContent = t; }
 
 // ---- dragging a handle ----
@@ -523,6 +528,23 @@ $("copy").addEventListener("click", () => {
     }
   } catch (e) { /* the box shows it anyway */ }
   try { $("out").focus(); $("out").select(); } catch (e) { /* fine */ }
+});
+// save the walk as a file (on her own website; a page inside claude.ai may not download, so there it stays hidden)
+let framed = true;
+try { framed = window.top !== window.self; } catch (e) { framed = true; }
+if (!framed) $("saveFile").style.display = "";
+$("saveFile").addEventListener("click", () => {
+  const text = mode === "pose" ? Rig.toText2(doc) : toText(walk);
+  const d = new Date(), two = (n) => String(n).padStart(2, "0");
+  const name = "egon_walk_" + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + "_" + two(d.getHours()) + two(d.getMinutes()) + ".txt";
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    say("Saved as " + name + " (on the iPad: in Files, Downloads). Send that file to Claude.");
+  } catch (e) { say("Could not save a file here: use Copy my walk instead."); }
 });
 $("load").addEventListener("click", () => {
   const text = $("paste").value.trim();
