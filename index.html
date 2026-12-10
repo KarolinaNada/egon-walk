@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Egon's walk</title>
+<meta name="claude:search" content="A touch page for posing and animating a dog's walk cycle with your fingers. A 3D German Shepherd walks on the spot; you drag round handles on his paws, body, chest, head and tail, his legs follow, and every pose becomes a key on a timeline over one step, with undo, mirrored pasting and ghost poses. A second tab shapes the walk with sliders instead. You can load a film of a real dog walking; one step of it is cut into pictures shown behind or beside the 3D dog to pose over, like rotoscoping. A small Blender-like posing and animation tool for a tablet, dark with warm yellow controls.">
+<link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Egon">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#23272a">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #23272a; color: #f1ece2; overflow: hidden;
+    font: 17px/1.3 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  #app { display: flex; height: 100%; width: 100%;
+    /* full screen on the iPad's home screen: keep clear of the rounded corners and the bars */
+    padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
+  #stage { position: relative; flex: 1 1 60%; min-width: 0; overflow: hidden; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #panel { flex: 0 0 40%; max-width: 460px; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 14px 40px;
+    background: #2e3336; border-left: 1px solid #444; }
+  @media (orientation: portrait) {
+    #app { flex-direction: column; }
+    #stage { flex: 0 0 58%; }
+    #panel { flex: 1 1 auto; max-width: none; border-left: none; border-top: 1px solid #444; }
+  }
+  .bar { position: absolute; left: 8px; right: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; z-index: 3000; }
+  .bar.top { top: 8px; } .bar.bottom { bottom: 8px; flex-wrap: nowrap; }
+  .gap { flex: 1 1 auto; }
+  button { font: inherit; color: #1d1d1d; background: #e9dcc2; border: 0; border-radius: 12px; padding: 0 16px;
+    min-height: 48px; min-width: 48px; touch-action: manipulation; }
+  button.on { background: #f5b955; }
+  button.small { min-height: 44px; padding: 0 12px; background: #4a5257; color: #f1ece2; }
+  button.small.on { background: #f5b955; color: #1d1d1d; }
+  button:disabled { opacity: 0.4; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: #69737a; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; border-radius: 50%;
+    background: #f5b955; margin-top: -13px; border: 2px solid #222; }
+  input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: #69737a; }
+  input[type=range]::-moz-range-thumb { width: 30px; height: 30px; border-radius: 50%; background: #f5b955; border: 2px solid #222; }
+  #scrub { flex: 1 1 200px; min-width: 120px; }
+  #info { position: absolute; left: 10px; top: 62px; right: 10px; font-size: 14px; color: #cfc6b5; text-shadow: 0 1px 2px #000;
+    z-index: 2900; pointer-events: none; }
+  #hint { display: block; margin-top: 4px; color: #f5d9a0; font-size: 15px; }
+  #warn { color: #ff9a7a; font-weight: 600; }
+  h2 { font-size: 18px; margin: 16px 0 8px; color: #f5d9a0; }
+  .row { margin: 6px 0 10px; }
+  .row .lab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .row .val { color: #f5b955; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  textarea { width: 100%; min-height: 70px; font: 14px/1.3 ui-monospace, Menlo, Consolas, monospace; color: #f1ece2;
+    background: #1d2124; border: 1px solid #555; border-radius: 10px; padding: 8px; }
+  #msg { min-height: 1.3em; color: #a9e0a0; margin: 6px 0; }
+  .two { display: flex; gap: 8px; flex-wrap: wrap; }
+  #vid { width: 100%; max-height: 240px; background: #000; border-radius: 10px; margin-top: 8px; }
+  #vidBox { position: absolute; display: none; z-index: 900; pointer-events: none; border-radius: 8px; box-shadow: 0 2px 8px #000; }
+  label.file { display: inline-flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 12px; background: #e9dcc2;
+    color: #1d1d1d; position: relative; overflow: hidden; }
+  label.file input { position: absolute; inset: 0; opacity: 0; font-size: 100px; }
+  #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #cfc6b5; }
+  .tabs { display: flex; gap: 6px; position: sticky; top: -10px; background: #2e3336; padding: 6px 0 8px; z-index: 5; }
+  .tabs button { flex: 1 1 0; background: #4a5257; color: #f1ece2; }
+  .tabs button.on { background: #f5b955; color: #1d1d1d; }
+  .note { font-size: 14px; color: #b8b0a2; margin: 4px 0; }
+  .step { display: flex; align-items: center; gap: 10px; }
+  .step span { flex: 1 1 auto; text-align: center; font-variant-numeric: tabular-nums; }
+  /* the finger handles on Egon */
+  #handles { position: absolute; inset: 0; pointer-events: none; z-index: 1000; }
+  .hd { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, 0.9); background: rgba(245, 185, 85, 0.45); pointer-events: auto;
+    touch-action: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+  .hd.L { background: rgba(110, 190, 255, 0.5); } .hd.R { background: rgba(255, 120, 150, 0.5); }
+  .hd.small { width: 28px; height: 28px; margin: -14px 0 0 -14px; border-width: 2px; background: rgba(200, 220, 200, 0.45); }
+  .hd.on { background: #f5b955; border-color: #fff; box-shadow: 0 0 0 5px rgba(245, 185, 85, 0.45), 0 1px 4px #000; }
+  .hd b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 2px); font: 600 12px/1 -apple-system, "Segoe UI", sans-serif;
+    color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; pointer-events: none; }
+  .hd.small b { display: none; } .hd.small.on b { display: block; }
+  /* the timeline over one step */
+  #tl { position: relative; flex: 1 1 auto; height: 52px; min-width: 120px; touch-action: none; border-radius: 10px;
+    background: rgba(29, 33, 36, 0.85); }
+  #tl .tick { position: absolute; top: 30px; width: 1px; height: 10px; background: #6a7378; }
+  #tl .dot { position: absolute; top: 12px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%;
+    background: #8d969b; }
+  #tl .dot.mine { background: #f5b955; width: 18px; height: 18px; margin-left: -9px; top: 10px; border: 2px solid #fff; }
+  #tl .head { position: absolute; top: 2px; bottom: 2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 2px; }
+  #tl .num { position: absolute; right: 8px; bottom: 2px; font-size: 12px; color: #cfc6b5; pointer-events: none; }
+  .pose-only, .slider-only { }
+  body.mode-sliders .pose-only { display: none !important; }
+  body.mode-pose .slider-only { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/build/three.module.js",
+  "three/addons/": "./vendor/three/examples/jsm/"
+} }
+</script>
+</head>
+<body class="mode-pose">
+<div id="app">
+  <div id="stage">
+    <div id="loading">Egon is coming ...</div>
+    <canvas id="vidBox"></canvas>
+    <div id="handles" class="pose-only"></div>
+    <div class="bar top">
+      <button data-view="side" class="small">Side</button>
+      <button data-view="front" class="small">Front</button>
+      <button data-view="above" class="small">Above</button>
+      <button data-view="angle" class="small">Angle</button>
+      <span class="gap"></span>
+      <button id="undo" class="small pose-only">Undo</button>
+      <button id="redo" class="small pose-only">Redo</button>
+      <button id="moveTurn" class="pose-only">Move</button>
+    </div>
+    <div id="info"><span id="speed"></span> <span id="warn"></span><span id="hint" class="pose-only"></span></div>
+    <div class="bar bottom">
+      <button id="play">Pause</button>
+      <button id="rate" class="small">Speed 1x</button>
+      <input id="scrub" class="slider-only" type="range" min="0" max="1000" value="0" aria-label="One step">
+      <div id="tl" class="pose-only" aria-label="One step: the keys"></div>
+    </div>
+  </div>
+  <div id="panel">
+    <div class="tabs">
+      <button id="tabPose" class="on">Pose with fingers</button>
+      <button id="tabSliders">Sliders</button>
+    </div>
+
+    <div class="pose-only">
+      <h2>Start from</h2>
+      <div class="two">
+        <button id="pFilm">The film walk</button>
+        <button id="pSheet">My painted sheets</button>
+        <button id="pStand">Standing still</button>
+        <button id="pSliders" class="small">My slider walk</button>
+      </div>
+      <p class="note">This replaces the keys you have now (Undo brings them back).</p>
+      <h2>Keys at this picture</h2>
+      <div class="two">
+        <button id="kDel" class="small">Delete key</button>
+        <button id="kCopy" class="small">Copy pose</button>
+        <button id="kPaste" class="small">Paste pose</button>
+      </div>
+      <div class="two" style="margin-top:8px"><button id="kMirror">Paste mirrored half a step later</button></div>
+      <p class="note">A walk is two mirrored halves: pose the left side, then copy it over to the right half a step later.</p>
+      <h2>One step lasts</h2>
+      <div class="step"><button id="fMinus">&minus;</button><span id="fNum"></span><button id="fPlus">+</button></div>
+      <h2>Show</h2>
+      <div class="two">
+        <button id="sBones" class="small on">Bones</button>
+        <button id="sGhost" class="small">Ghosts</button>
+        <button id="sAll" class="small">Every bone</button>
+        <button id="sGround" class="small on">Keep planted paws on the ground</button>
+      </div>
+    </div>
+
+    <div class="slider-only">
+      <h2>Start from</h2>
+      <div class="two">
+        <button id="fromFilm">From the film</button>
+        <button id="fromSheet">From my painted sheets</button>
+      </div>
+      <h2>Shape the walk</h2>
+      <div id="sliders"></div>
+    </div>
+
+    <h2>Film to pose over</h2>
+    <p class="note">A film of a real dog walking: the page cuts one step of it into pictures and shows each beside or behind Egon.
+      The film stays on this iPad: it is never sent anywhere.</p>
+    <label class="file"><input id="vFile" type="file" accept="video/*"><span>Load a video</span></label>
+    <div id="vMsg" class="note"></div>
+    <div id="vControls" style="display:none">
+      <video id="vid" playsinline muted preload="auto"></video>
+      <input id="vSeek" type="range" min="0" max="1000" value="0" aria-label="The film">
+      <div class="two"><button id="vBack" class="small">&#9664; 1 picture</button><button id="vPlay" class="small">Play / stop film</button>
+        <button id="vFwd" class="small">1 picture &#9654;</button><span id="vTime" class="note"></span></div>
+      <div class="two" style="margin-top:8px"><button id="vStart">Step starts here</button><span class="note" id="vStartAt"></span></div>
+      <div class="two" style="margin-top:8px"><button id="vEnd">Step ends here</button><span class="note" id="vEndAt"></span></div>
+    </div>
+    <div id="vPlace" style="display:none">
+      <div class="two" style="margin-top:10px">
+        <button id="vShow" class="small">Show it</button>
+        <button id="vBehind" class="small">Behind Egon</button>
+        <button id="vBox" class="small">In a box</button>
+        <button id="vFlip" class="small">Flip left-right</button>
+      </div>
+      <div class="two" style="margin-top:8px"><button id="vMove">Move the film</button><button id="vSmall">&minus;</button><button id="vBig">+</button></div>
+      <div class="row"><div class="lab"><span>How strong it shows</span></div><input id="vOp" type="range" min="5" max="100" value="55"></div>
+    </div>
+
+    <h2>Keep it</h2>
+    <div class="two"><button id="copy">Copy my walk</button></div>
+    <div id="msg"></div>
+    <textarea id="out" readonly placeholder="Your walk as text appears here."></textarea>
+    <h2>Paste a walk</h2>
+    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONWALK2 or EGONWALK1)."></textarea>
+    <div class="two" style="margin-top:8px"><button id="load">Load this walk</button></div>
+  </div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
