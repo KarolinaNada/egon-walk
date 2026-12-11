@@ -9,6 +9,7 @@ import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { SLIDERS, defaults, toText, fromText, makeSkeleton, pose, loopSeconds, speed } from "./walk.js";
 import * as Rig from "./rig.js";
 import { makeVideo } from "./video.js";
+import * as Bn from "./bones.js";
 
 const $ = (id) => document.getElementById(id);
 // as an app on the iPad's home screen: every file kept for use without internet (sw.js). Where that is not allowed
@@ -36,7 +37,7 @@ try {
   }
 } catch (e) { /* fine */ }
 const query = new URLSearchParams(location.search);
-const KEY = "egon_walk_v1", KEY2 = "egon_walk_v2", KEYMODE = "egon_walk_mode";
+const KEY = "egon_walk_v1", KEY2 = "egon_walk_v2", KEYMODE = "egon_walk_mode", KEYB = "egon_bones_v1";
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* fine without */ } } };
 
@@ -47,17 +48,25 @@ const remember = () => store.set(KEY, toText(walk));
 
 // ---- which tab ----
 let mode = query.get("mode") || store.get(KEYMODE) || "pose";
-if (query.get("walk")) mode = query.get("walk").startsWith("EGONWALK2") ? "pose" : "sliders";
+if (query.get("walk")) mode = query.get("walk").startsWith("EGONBONES1") ? "bones" : query.get("walk").startsWith("EGONWALK2") ? "pose" : "sliders";
 if (query.get("walk") && mode === "sliders") walk = fromText(query.get("walk"));
 function setMode(m) {
   mode = m;
-  document.body.classList.remove("mode-pose", "mode-sliders");
+  const was = document.body.classList.contains("mode-bones");
+  document.body.classList.remove("mode-pose", "mode-sliders", "mode-bones");
   document.body.classList.add("mode-" + m);
   $("tabPose").classList.toggle("on", m === "pose");
   $("tabSliders").classList.toggle("on", m === "sliders");
+  $("tabBones").classList.toggle("on", m === "bones");
   store.set(KEYMODE, m);
-  if (sk) { showInfo(); drawTimeline(); }
+  // the Bones view (#329): the Egon of the game with his bones as shapes, seen flat; the old Egon and his bubbles away
+  if (egon) egon.visible = m !== "bones";
+  B.show(m === "bones");
+  if ((m === "bones") !== was) { lens(m === "bones"); view("side"); }
+  if (m === "bones") { for (const h of HANDLES) if (h.el) h.el.style.display = "none"; loadBones(); }
+  if (sk) { showInfo(); drawTimeline(); refreshButtons(); }
 }
+$("tabBones").addEventListener("click", () => setMode("bones"));
 $("tabPose").addEventListener("click", () => setMode("pose"));
 $("tabSliders").addEventListener("click", () => setMode("sliders"));
 
@@ -81,6 +90,9 @@ sun.position.set(2, 4, 3);
 scene.add(sun);
 scene.traverse((o) => { if (o.isLight) o.layers.enableAll(); });
 const film = makeVideo({ stage, renderer, controls });     // #317: a film of a real dog to pose over
+const B = Bn.makeBonesView({ THREE, scene, camera, renderer, stage });    // #329: the Bones view
+let bdoc = null, bLoading = false;
+const bUndo = [], bRedo = [];
 
 // the ground: stripes across and lines along, moving under him as fast as his planted paws go back
 const TILE = 0.5;
@@ -102,8 +114,20 @@ ground.layers.set(1);              // drawn first, so the film (#317) can lie ov
 scene.add(ground);
 
 const VIEWS = { side: [2.6, 0.55, 0.05], front: [0, 0.55, 2.6], above: [0.01, 3.2, 0.2], angle: [1.9, 1.05, 1.9] };
+// a flat picture (as Blender's side view) for the Bones view: a long lens from far away
+const FLAT = Math.tan(17.5 * Math.PI / 180) / Math.tan(2 * Math.PI / 180);
+let flat = false;
+function lens(on) {
+  flat = on;
+  camera.fov = on ? 4 : 35;
+  controls.minDistance = on ? 0.6 * FLAT : 0.6; controls.maxDistance = on ? 8 * FLAT : 8;
+  camera.far = on ? 200 : 50;
+  camera.updateProjectionMatrix();
+}
 function view(name) {
-  const v = VIEWS[name];
+  // flat: from far away, and the side and front views level with him (the ground is a line, as in Blender)
+  const src = flat && (name === "side" || name === "front") ? (name === "side" ? [2.2, 0.38, 0] : [0, 0.38, 2.2]) : VIEWS[name];
+  const v = src.map((x, i) => (flat ? (x - [0, 0.38, 0][i]) * FLAT + [0, 0.38, 0][i] : x));
   camera.position.set(v[0], v[1], v[2]);
   controls.target.set(0, 0.38, 0);
   controls.update();
@@ -153,6 +177,37 @@ loadEgon((gltf) => {
   resize();
   if (query.get("check")) check(gltf);
 }, (err) => { $("loading").textContent = "Egon could not be loaded: " + (err && err.message || err); console.error(err); });
+
+// the Egon of the game for the Bones view: fetched the first time that view is opened
+function loadBones() {
+  if (B.ready || bLoading) return;
+  bLoading = true;
+  const ok = (gltf) => {
+    B.start(gltf);
+    let text = query.get("walk") && query.get("walk").startsWith("EGONBONES1") ? query.get("walk") : store.get(KEYB);
+    try { bdoc = text ? Bn.fromText(text) : null; } catch (e) { bdoc = null; }
+    if (!bdoc) bdoc = B.fromClip("stand", 2, true);
+    for (const n of B.clipNames) {
+      const lab = { stand: "Standing still", walk: "His walk in the game", trot: "His trot", run: "His run", sit: "Sitting", bark: "Barking" }[n];
+      if (!lab) continue;
+      const b = document.createElement("button");
+      b.textContent = lab;
+      b.addEventListener("click", () => { change(() => { bdoc = B.fromClip(n, 2, n === "stand"); }); phase = 0; setPlaying(false); B.picked = null; refreshButtons(); drawTimeline(); });
+      $("bStart").appendChild(b);
+    }
+    if (query.get("bone")) B.picked = query.get("bone");
+    if (query.has("more")) B.more = true;
+    B.show(mode === "bones");
+    docChanged(false);
+  };
+  const bad = (err) => { say("The Egon of the game could not be loaded: " + (err && err.message || err)); bLoading = false; };
+  fetch("./egon_shepherd_glb.txt").then((r) => r.ok ? r.text() : Promise.reject(new Error("no text model")))
+    .then((t) => { const b = atob(t.trim()); const u = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); loader.parse(u.buffer, "", ok, bad); })
+    .catch(() => loader.load("./egon_shepherd.glb", ok, undefined, bad));
+}
+const inBones = () => mode === "bones";
+const cur = () => (inBones() ? bdoc : doc);              // the walk the timeline and the key buttons work on
 
 function applyTo(map, out) {
   for (const j in map) {
@@ -210,7 +265,7 @@ const RATES = [1, 0.5, 0.25, 0.125, 1 / 16, 1 / 32];   // her wish 2026-12-10: t
 function setPlaying(p) { playing = p; $("play").textContent = playing ? "Pause" : "Play"; }
 $("play").addEventListener("click", () => {
   setPlaying(!playing);
-  if (!playing && mode === "pose" && doc) phase = Rig.snap(doc, phase);
+  if (!playing && mode !== "sliders" && cur()) phase = Rig.snap(cur(), phase);
 });
 $("rate").addEventListener("click", () => {
   rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
@@ -321,8 +376,15 @@ function startPosing() {
   refreshButtons();
 }
 
-function snapshot() { return Rig.toText2(doc); }
+function snapshot() { return inBones() ? Bn.toText(bdoc) : Rig.toText2(doc); }
+function restore(text) { if (inBones()) bdoc = Bn.fromText(text); else doc = Rig.fromText2(text); }
+const undos = () => (inBones() ? bUndo : undoStack), redos = () => (inBones() ? bRedo : redoStack);
 function docChanged(save = true) {
+  if (inBones()) {
+    if (save && bdoc) store.set(KEYB, Bn.toText(bdoc));
+    drawTimeline(); showInfo(); refreshButtons();
+    return;
+  }
   gInfo = Rig.groundInfo(sk, doc);
   if (save) store.set(KEY2, Rig.toText2(doc));
   drawTimeline();
@@ -330,38 +392,44 @@ function docChanged(save = true) {
   refreshButtons();
 }
 function change(fn) {        // every change: undo can bring back what was before
-  undoStack.push(snapshot());
-  if (undoStack.length > 200) undoStack.shift();
-  redoStack.length = 0;
+  undos().push(snapshot());
+  if (undos().length > 200) undos().shift();
+  redos().length = 0;
   fn();
   docChanged();
 }
 $("undo").addEventListener("click", () => {
-  if (!undoStack.length) return;
-  redoStack.push(snapshot()); doc = Rig.fromText2(undoStack.pop()); docChanged();
+  if (!undos().length) return;
+  redos().push(snapshot()); restore(undos().pop()); docChanged();
 });
 $("redo").addEventListener("click", () => {
-  if (!redoStack.length) return;
-  undoStack.push(snapshot()); doc = Rig.fromText2(redoStack.pop()); docChanged();
+  if (!redos().length) return;
+  undos().push(snapshot()); restore(redos().pop()); docChanged();
 });
 $("moveTurn").addEventListener("click", () => { turnMode = !turnMode; refreshButtons(); });
 
 function refreshButtons() {
-  $("undo").disabled = !undoStack.length;
-  $("redo").disabled = !redoStack.length;
+  $("undo").disabled = !undos().length;
+  $("redo").disabled = !redos().length;
+  $("bMore").classList.toggle("on", B.more);
   $("moveTurn").textContent = turnMode ? "Turn" : "Move";
   $("moveTurn").classList.toggle("on", turnMode);
   $("sBones").classList.toggle("on", showBones);
   $("sGhost").classList.toggle("on", showGhosts);
   $("sAll").classList.toggle("on", everyBone);
-  if (doc) {
-    $("sGround").classList.toggle("on", !!doc.g);
-    $("fNum").textContent = doc.frames + " pictures (" + (doc.frames / Rig.FPS).toFixed(2) + " s)";
-  }
+  if (doc) $("sGround").classList.toggle("on", !!doc.g);
+  if (cur()) $("fNum").textContent = cur().frames + " pictures (" + (cur().frames / Rig.FPS).toFixed(2) + " s)";
   for (const h of HANDLES) if (h.el) h.el.classList.toggle("on", h === picked);
   showInfo();
 }
 function hintText() {
+  if (inBones()) {
+    if (!B.ready) return "The Egon of the game is coming ...";
+    const n = B.picked;
+    if (!n) return "Tap a bone to pick it. One finger on empty space turns the view, two fingers zoom.";
+    if (n === Bn.MOVER && !turnMode) return "Hips: drag to move the whole dog. (Tap Move to turn the hips instead.)";
+    return B.label(n) + ": drag to turn it about its joint." + (n === Bn.MOVER ? " (Tap Turn to go back to Move.)" : "");
+  }
   if (!picked) return "Tap a circle to pick a part. One finger on empty space turns the view, two fingers zoom.";
   const what = picked.label;
   if (picked.kind === "bone") return what + ": drag to turn it.";
@@ -382,6 +450,11 @@ function showInfo() {
     $("speed").textContent = "He walks " + speed(walk).toFixed(2) + " m/s, one step loop " + loopSeconds(walk).toFixed(2) + " s.";
     return;
   }
+  if (inBones()) {
+    $("speed").textContent = bdoc ? "The Egon of the game. One loop " + (bdoc.frames / Rig.FPS).toFixed(2) + " s." : "";
+    $("hint").textContent = hintText();
+    return;
+  }
   const slide = gInfo.slide * 100;
   $("speed").textContent = "He walks " + gInfo.speed.toFixed(2) + " m/s. Planted paws slide " + slide.toFixed(1) + " cm"
     + (slide > 2 ? " (they should stay put: move the paw keys)." : ".");
@@ -395,27 +468,36 @@ $("pSheet").addEventListener("click", () => startFrom(() => Rig.fromBase(sk, "sh
 $("pStand").addEventListener("click", () => startFrom(() => Rig.standing(sk)));
 $("pSliders").addEventListener("click", () => startFrom(() => Rig.fromWalk(sk, walk)));
 let clip = null;
-function here() { return Rig.snap(doc, phase); }
+let bClip = null;
+function here() { return Rig.snap(cur(), phase); }
+const pickedChannels = () => (inBones() ? (B.picked ? Bn.channelsOf(B.picked) : null) : picked ? channelsOf(picked) : null);
+const pickedLabel = () => (inBones() ? (B.picked ? B.label(B.picked) : "") : picked ? picked.label : "");
 $("kDel").addEventListener("click", () => {
-  const t = here(), chs = picked ? channelsOf(picked) : Object.keys(doc.ch);
+  const d = cur(), t = here(), chs = pickedChannels() || Object.keys(d.ch);
   let n = 0;
-  change(() => { n = Rig.deleteKey(doc, chs, t); });
-  if (!n) { undoStack.pop(); refreshButtons(); }
-  say(n ? "Key deleted" + (picked ? " for " + picked.label + "." : " (all parts) at this picture.") : "No key here" + (picked ? " for " + picked.label : "") + ".");
+  change(() => { n = Rig.deleteKey(cur(), chs, t); });
+  if (!n) { undos().pop(); refreshButtons(); }
+  say(n ? "Key deleted" + (pickedLabel() ? " for " + pickedLabel() + "." : " (all parts) at this picture.") : "No key here" + (pickedLabel() ? " for " + pickedLabel() : "") + ".");
 });
-$("kCopy").addEventListener("click", () => { clip = Rig.poseAt(sk, doc, here()); say("Pose copied. Go to another picture and tap Paste pose."); });
+$("kCopy").addEventListener("click", () => {
+  if (inBones()) bClip = Bn.poseAt(B.sk, bdoc, here()); else clip = Rig.poseAt(sk, doc, here());
+  say("Pose copied. Go to another picture and tap Paste pose.");
+});
 $("kPaste").addEventListener("click", () => {
-  if (!clip) return say("Copy a pose first.");
-  change(() => Rig.pastePose(doc, clip, here())); say("Pose pasted at this picture.");
+  const c = inBones() ? bClip : clip;
+  if (!c) return say("Copy a pose first.");
+  change(() => Rig.pastePose(cur(), c, here())); say("Pose pasted at this picture.");
 });
 $("kMirror").addEventListener("click", () => {
-  const t = here(), m = Rig.mirrorPose(Rig.poseAt(sk, doc, t)), t2 = Rig.snap(doc, t + 0.5);
-  change(() => Rig.pastePose(doc, m, t2));
+  const t = here(), t2 = Rig.snap(cur(), t + 0.5);
+  const m = inBones() ? Bn.mirrorPose(Bn.poseAt(B.sk, bdoc, t)) : Rig.mirrorPose(Rig.poseAt(sk, doc, t));
+  change(() => Rig.pastePose(cur(), m, t2));
   phase = t2; setPlaying(false);
-  say("This pose, mirrored, is now a key half a step later (picture " + Math.round(t2 * doc.frames) + ").");
+  say("This pose, mirrored, is now a key half a step later (picture " + Math.round(t2 * cur().frames) + ").");
 });
-$("fMinus").addEventListener("click", () => change(() => { doc.frames = Math.max(8, doc.frames - 1); }));
-$("fPlus").addEventListener("click", () => change(() => { doc.frames = Math.min(60, doc.frames + 1); }));
+$("fMinus").addEventListener("click", () => change(() => { cur().frames = Math.max(8, cur().frames - 1); }));
+$("fPlus").addEventListener("click", () => change(() => { cur().frames = Math.min(inBones() ? 120 : 60, cur().frames + 1); }));
+$("bMore").addEventListener("click", () => { B.more = !B.more; refreshButtons(); drawTimeline(); });
 $("sBones").addEventListener("click", () => { showBones = !showBones; refreshButtons(); });
 $("sGhost").addEventListener("click", () => { showGhosts = !showGhosts; refreshButtons(); });
 $("sAll").addEventListener("click", () => { everyBone = !everyBone; refreshButtons(); });
@@ -530,15 +612,75 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   downAt = null;
 });
 
+// ---- the Bones view (#329): tap a bone to pick it, drag to turn it (the hips also move) ----
+let bDrag = null;
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (!inBones() || !B.ready || !bdoc || bDrag) return;
+  const r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const n = B.pickAt(x, y, e.pointerType === "touch" ? 30 : 22);
+  if (!n) return;                      // empty space: the view turns (and a plain tap lets go, below)
+  controls.enabled = false;            // this listener runs before the view's own (capture), so the view stays still
+  B.picked = n;
+  setPlaying(false);
+  phase = here();
+  const o = Bn.evalDoc(B.sk, bdoc, phase), j = B.sk.byName[n];
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  plane.setFromNormalAndCoplanarPoint(dir, new THREE.Vector3(...o.WP[j]));
+  const joint = B.screen(o.WP[j]);
+  bDrag = { n, id: e.pointerId, x, y, sx: e.clientX, sy: e.clientY, joint, start: snapshot(), t: phase, moved: false,
+            axis: [dir.x, dir.y, dir.z], at: fingerAt(e), a0: Math.atan2(y - joint[1], x - joint[0]) };
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+  refreshButtons(); drawTimeline();
+}, true);
+window.addEventListener("pointermove", (e) => {
+  if (!bDrag || e.pointerId !== bDrag.id) return;
+  const d = bDrag, r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
+  if (!d.moved) { bUndo.push(d.start); if (bUndo.length > 200) bUndo.shift(); bRedo.length = 0; d.moved = true; }
+  const base = Bn.fromText(d.start);
+  if (d.n === Bn.MOVER && !turnMode) {
+    const P = fingerAt(e);
+    if (!P || !d.at) return;
+    const v = Bn.valueOf(B.sk, base, "pos:" + d.n, d.t);
+    Rig.setKey(base, "pos:" + d.n, d.t, [v[0] + P[0] - d.at[0], v[1] + P[1] - d.at[1], v[2] + P[2] - d.at[2]]);
+    Rig.setKey(base, "bone:" + d.n, d.t, Bn.valueOf(B.sk, base, "bone:" + d.n, d.t));
+  } else {
+    // as Blender's R: the bone follows the pen round its joint, about the line of sight
+    const a = Math.atan2(y - d.joint[1], x - d.joint[0]);
+    Rig.setKey(base, "bone:" + d.n, d.t, Bn.turned(B.sk, base, d.t, d.n, Rig.qaxis(d.axis, a - d.a0)));
+    if (d.n === Bn.MOVER) Rig.setKey(base, "pos:" + d.n, d.t, Bn.valueOf(B.sk, base, "pos:" + d.n, d.t));
+  }
+  bdoc = base;
+});
+const bUp = (e) => {
+  if (!bDrag || e.pointerId !== bDrag.id) return;
+  const moved = bDrag.moved;
+  bDrag = null;
+  controls.enabled = true;
+  if (moved) docChanged(); else { refreshButtons(); drawTimeline(); }
+};
+window.addEventListener("pointerup", bUp);
+window.addEventListener("pointercancel", bUp);
+let bDown = null;
+renderer.domElement.addEventListener("pointerdown", (e) => { bDown = bDrag ? null : [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (bDown && inBones() && Math.hypot(e.clientX - bDown[0], e.clientY - bDown[1]) < 6 && B.picked) { B.picked = null; refreshButtons(); drawTimeline(); }
+  bDown = null;
+});
+
+// for the test in a headless browser: where each bone is on the picture
+window.__bones = () => { const o = {}, e = B.ends(); for (const n in e) o[n] = [B.screen(e[n][0]), B.screen(e[n][1])]; return o; };
+
 // ---- the timeline over one step ----
 function drawTimeline() {
   const tl = $("tl");
+  const doc = cur();                  // the Bones view has its own walk
   if (!tl || !doc) return;
   const w = tl.clientWidth, pad = 14, n = doc.frames;
   const x = (f) => pad + (w - 2 * pad - 50) * (f / n);
   let html = "";
   for (let f = 0; f <= n; f++) html += `<div class="tick" style="left:${x(f).toFixed(1)}px;${f % 5 ? "" : "height:16px;top:28px;background:#9aa3a8"}"></div>`;
-  const mine = picked ? new Set(Rig.keyTimes(doc, channelsOf(picked)).map((t) => Math.round(t * n))) : null;
+  const mine = pickedChannels() ? new Set(Rig.keyTimes(doc, pickedChannels()).map((t) => Math.round(t * n))) : null;
   for (const t of Rig.keyTimes(doc)) {
     const f = Math.round(t * n);
     if (mine && !mine.has(f)) { html += `<div class="dot" style="left:${x(f).toFixed(1)}px;opacity:.45"></div>`; continue; }
@@ -549,13 +691,13 @@ function drawTimeline() {
   tl._x = x;
 }
 function timeFromTl(e) {
-  const tl = $("tl"), r = tl.getBoundingClientRect(), pad = 14, w = r.width;
+  const tl = $("tl"), r = tl.getBoundingClientRect(), pad = 14, w = r.width, doc = cur();
   const u = (e.clientX - r.left - pad) / (w - 2 * pad - 50);
   return Rig.snap(doc, Math.max(0, Math.min(doc.frames - 1, Math.round(u * doc.frames))) / doc.frames);
 }
 let tlDrag = null;
 $("tl").addEventListener("pointerdown", (e) => {
-  if (!doc) return;
+  if (!cur()) return;
   tlDrag = e.pointerId;
   try { $("tl").setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
   setPlaying(false); phase = timeFromTl(e);
@@ -566,7 +708,7 @@ $("tl").addEventListener("pointercancel", () => { tlDrag = null; });
 
 // ---- keep and load ----
 $("copy").addEventListener("click", () => {
-  const text = mode === "pose" ? Rig.toText2(doc) : toText(walk);
+  const text = inBones() ? Bn.toText(bdoc) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
   $("out").value = text;
   say("Here is your walk. Copy it from the box if it did not go to the clipboard.");
   try {
@@ -581,7 +723,7 @@ let framed = true;
 try { framed = window.top !== window.self; } catch (e) { framed = true; }
 if (!framed) $("saveFile").style.display = "";
 $("saveFile").addEventListener("click", () => {
-  const text = mode === "pose" ? Rig.toText2(doc) : toText(walk);
+  const text = inBones() ? Bn.toText(bdoc) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
   const d = new Date(), two = (n) => String(n).padStart(2, "0");
   const name = "egon_walk_" + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + "_" + two(d.getHours()) + two(d.getMinutes()) + ".txt";
   try {
@@ -596,9 +738,17 @@ $("saveFile").addEventListener("click", () => {
 $("load").addEventListener("click", () => {
   const text = $("paste").value.trim();
   try {
-    if (text.startsWith("EGONWALK2")) { const d = Rig.fromText2(text); change(() => { doc = d; }); setMode("pose"); }
-    else { walk = fromText(text); show(); remember(); setMode("sliders"); }
-    say("Walk loaded.");
+    if (text.startsWith("EGONBONES1")) {
+      const d = Bn.fromText(text);
+      if (!B.ready) { store.set(KEYB, Bn.toText(d)); setMode("bones"); }
+      else { setMode("bones"); change(() => { bdoc = d; }); }
+      say("Walk loaded in the Bones view.");
+    } else if (text.startsWith("EGONWALK2")) {
+      const d = Rig.fromText2(text);
+      const from = inBones();
+      setMode("pose"); change(() => { doc = d; });
+      say(from ? "This walk was made on the old Egon with the circles: it is opened there (Pose with fingers). The Bones view cannot play it." : "Walk loaded.");
+    } else { walk = fromText(text); show(); remember(); setMode("sliders"); say("Walk loaded."); }
   } catch (e) { say(e.message); }
 });
 show();
@@ -634,14 +784,27 @@ function frame(now) {
   last = now;
   controls.update();
   if (sk) {
-    const loopS = mode === "pose" ? doc.frames / Rig.FPS : loopSeconds(walk);
+    const loopS = inBones() ? (bdoc ? bdoc.frames : 26) / Rig.FPS : mode === "pose" ? doc.frames / Rig.FPS : loopSeconds(walk);
     if (playing) {
       phase += dt * rate / loopS;
       while (phase >= 1) { phase -= 1; loops += 1; }
       $("scrub").value = Math.round(phase * 1000);
     }
     let metres;
-    if (mode === "pose") {
+    if (inBones()) {
+      boneLines.visible = false;
+      ghosts.forEach((g) => (g.g.visible = false));
+      $("warn").textContent = "";
+      metres = 0;
+      if (B.ready && bdoc) {
+        B.frame(bdoc, phase);
+        const head = $("tlHead"), tl = $("tl");
+        if (head && tl._x) {
+          head.style.left = tl._x(phase * bdoc.frames).toFixed(1) + "px";
+          $("tlNum").textContent = Math.round(phase * bdoc.frames) % bdoc.frames + " / " + bdoc.frames;
+        }
+      }
+    } else if (mode === "pose") {
       const o = Rig.evalDoc(sk, doc, phase);
       lastOut = o;
       applyTo(bones, o);
@@ -679,6 +842,11 @@ function frame(now) {
   renderer.clearDepth();
   camera.layers.set(0);
   renderer.render(scene, camera);
+  if (inBones()) {                    // his bones in front of the body (as Blender's "In Front")
+    renderer.clearDepth();
+    camera.layers.set(B.LAYER);
+    renderer.render(scene, camera);
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -104,7 +104,10 @@
   #tl .num { position: absolute; right: 8px; bottom: 2px; font-size: 12px; color: #cfc6b5; pointer-events: none; }
   .pose-only, .slider-only { }
   body.mode-sliders .pose-only { display: none !important; }
-  body.mode-pose .slider-only { display: none !important; }
+  body.mode-pose .slider-only, body.mode-bones .slider-only { display: none !important; }
+  /* the Bones view (#329): the circles and what belongs to the old Egon away, its own parts shown */
+  body.mode-bones .bubbles-only, body.mode-sliders .bubbles-only { display: none !important; }
+  body:not(.mode-bones) .bones-only { display: none !important; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -116,10 +119,10 @@
 <body class="mode-pose">
 <div id="app">
   <div id="stage">
-    <div id="ver">version 2026-12-10 21:06</div>
+    <div id="ver">version 2026-12-11 09:25</div>
     <div id="loading">Egon is coming ...</div>
     <canvas id="vidBox"></canvas>
-    <div id="handles" class="pose-only"></div>
+    <div id="handles" class="pose-only bubbles-only"></div>
     <div class="bar top">
       <button data-view="side" class="small">Side</button>
       <button data-view="front" class="small">Front</button>
@@ -140,11 +143,23 @@
   </div>
   <div id="panel">
     <div class="tabs">
-      <button id="tabPose" class="on">Pose with fingers</button>
+      <button id="tabBones">Bones</button>
+      <button id="tabPose" class="on">Circles</button>
       <button id="tabSliders">Sliders</button>
     </div>
 
-    <div class="pose-only">
+    <div class="bones-only">
+      <p class="note">The Egon that is in the game, with his bones as in Blender. Tap a bone, drag to turn it. What you pose here
+        can go straight into the game.</p>
+      <h2>Start from</h2>
+      <div class="two" id="bStart"></div>
+      <p class="note">This replaces the keys you have now (Undo brings them back). His own moves come with a key on every second picture.</p>
+      <h2>Show</h2>
+      <div class="two"><button id="bMore" class="small">More bones</button></div>
+      <p class="note">More bones: also the ears, every link of the neck and tail, the shoulder blades and the toes.</p>
+    </div>
+    <div class="pose-only bubbles-only">
+      <p class="note">The first Egon, posed with circles: his legs follow the paws.</p>
       <h2>Start from</h2>
       <div class="two">
         <button id="pFilm">The film walk</button>
@@ -153,6 +168,8 @@
         <button id="pSliders" class="small">My slider walk</button>
       </div>
       <p class="note">This replaces the keys you have now (Undo brings them back).</p>
+    </div>
+    <div class="pose-only">
       <h2>Keys at this picture</h2>
       <div class="two">
         <button id="kDel" class="small">Delete key</button>
@@ -163,6 +180,8 @@
       <p class="note">A walk is two mirrored halves: pose the left side, then copy it over to the right half a step later.</p>
       <h2>One step lasts</h2>
       <div class="step"><button id="fMinus">&minus;</button><span id="fNum"></span><button id="fPlus">+</button></div>
+    </div>
+    <div class="pose-only bubbles-only">
       <h2>Show</h2>
       <div class="two">
         <button id="sBones" class="small on">Bones</button>
@@ -212,7 +231,7 @@
     <div id="msg"></div>
     <textarea id="out" readonly placeholder="Your walk as text appears here."></textarea>
     <h2>Paste a walk</h2>
-    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONWALK2 or EGONWALK1)."></textarea>
+    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONBONES1, EGONWALK2 or EGONWALK1)."></textarea>
     <div class="two" style="margin-top:8px"><button id="load">Load this walk</button></div>
   </div>
 </div>

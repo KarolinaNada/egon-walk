@@ -1,8 +1,8 @@
 // Keeps every file of the page on the iPad, so the app opens without internet (World, #319).
 // VERSION changes with every update (egon_walk_publish.py writes it): when the iPad is online and opens the app,
 // the new files are fetched and kept; the next start uses them.
-const VERSION = "egon-walk-8e7f7067ab";
-const FILES = ["./", "./index.html", "./app.js", "./rig.js", "./walk.js", "./walk_data.js", "./video.js", "./egon_glb.txt",
+const VERSION = "egon-walk-dde420916c";
+const FILES = ["./", "./index.html", "./app.js", "./rig.js", "./bones.js", "./walk.js", "./walk_data.js", "./video.js", "./egon_glb.txt", "./egon_shepherd_glb.txt",
   "./manifest.json", "./icon-180.png", "./icon-512.png", "./vendor/three/build/three.module.js",
   "./vendor/three/examples/jsm/loaders/GLTFLoader.js", "./vendor/three/examples/jsm/controls/OrbitControls.js",
   "./vendor/three/examples/jsm/utils/SkeletonUtils.js", "./vendor/three/examples/jsm/utils/BufferGeometryUtils.js"];
