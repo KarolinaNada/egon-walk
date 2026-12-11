@@ -108,6 +108,14 @@
   /* the Bones view (#329): the circles and what belongs to the old Egon away, its own parts shown */
   body.mode-bones .bubbles-only, body.mode-sliders .bubbles-only { display: none !important; }
   body:not(.mode-bones) .bones-only { display: none !important; }
+  /* the Rig view (#329 step 2a): only the body and her own bones; no timeline yet */
+  body:not(.mode-rig) .rig-only { display: none !important; }
+  body.mode-rig .pose-only, body.mode-rig .slider-only, body.mode-rig .bubbles-only, body.mode-rig .bar.bottom,
+  body.mode-rig .film-part { display: none !important; }
+  body.mode-rig #undo, body.mode-rig #redo { display: inline-block !important; }
+  body.mode-rig #hint { display: block !important; }
+  #rName { flex: 1 1 140px; min-height: 48px; font: inherit; color: #f1ece2; background: #1d2124; border: 1px solid #555;
+    border-radius: 10px; padding: 0 10px; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -119,7 +127,7 @@
 <body class="mode-pose">
 <div id="app">
   <div id="stage">
-    <div id="ver">version 2026-12-11 09:25</div>
+    <div id="ver">version 2026-12-11 09:37</div>
     <div id="loading">Egon is coming ...</div>
     <canvas id="vidBox"></canvas>
     <div id="handles" class="pose-only bubbles-only"></div>
@@ -143,11 +151,39 @@
   </div>
   <div id="panel">
     <div class="tabs">
+      <button id="tabRig">Rig</button>
       <button id="tabBones">Bones</button>
       <button id="tabPose" class="on">Circles</button>
       <button id="tabSliders">Sliders</button>
     </div>
 
+    <div class="rig-only">
+      <p class="note">Build your own skeleton on Egon, in Blender's order. This is the first part: the bones. Binding the skin to
+        them ("Parent with automatic weights") and posing come next.</p>
+      <h2>1. Draw the bones</h2>
+      <div class="two">
+        <button id="rAdd">Add bone</button>
+        <button id="rExtrude">Extrude</button>
+      </div>
+      <p class="note">Add bone: drag on his body, from where the bone starts to where it ends. Extrude: the next bone grows from the
+        tip of the picked one. In the side view a bone lies in the middle of the body part under your pen.</p>
+      <h2>2. Name</h2>
+      <div id="rPicked" class="note"></div>
+      <div class="two"><input id="rName" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name"><button id="rNameSet" class="small">Set name</button></div>
+      <div class="two" id="rNames" style="margin-top:8px"></div>
+      <p class="note">Bones of his left side end in .L, as in Blender (in the side view you see his left side).</p>
+      <h2>3. Symmetrize</h2>
+      <div class="two"><button id="rSym">Symmetrize</button></div>
+      <p class="note">Every bone that ends in .L gets its twin .R on the other side.</p>
+      <h2>Other</h2>
+      <div class="two">
+        <button id="rParent" class="small">Parent (keep offset)</button>
+        <button id="rDelete" class="small">Delete bone</button>
+      </div>
+      <p class="note">Parent: a loose bone (a leg's first bone) is hung on another (the hips); it stays where it is.</p>
+      <h2>Start from</h2>
+      <div class="two"><button id="rEmpty" class="small">No bones</button><button id="rExample" class="small">Example: Egon's main bones</button></div>
+    </div>
     <div class="bones-only">
       <p class="note">The Egon that is in the game, with his bones as in Blender. Tap a bone, drag to turn it. What you pose here
         can go straight into the game.</p>
@@ -202,6 +238,7 @@
       <div id="sliders"></div>
     </div>
 
+    <div class="film-part">
     <h2>Film to pose over</h2>
     <p class="note">A film of a real dog walking: the page cuts one step of it into pictures and shows each beside or behind Egon.
       The film stays on this iPad: it is never sent anywhere.</p>
@@ -226,12 +263,13 @@
       <div class="row"><div class="lab"><span>How strong it shows</span></div><input id="vOp" type="range" min="5" max="100" value="55"></div>
     </div>
 
+    </div>
     <h2>Keep it</h2>
     <div class="two"><button id="copy">Copy my walk</button><button id="saveFile" style="display:none">Save as a file</button></div>
     <div id="msg"></div>
     <textarea id="out" readonly placeholder="Your walk as text appears here."></textarea>
     <h2>Paste a walk</h2>
-    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONBONES1, EGONWALK2 or EGONWALK1)."></textarea>
+    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONRIG1, EGONBONES1, EGONWALK2 or EGONWALK1)."></textarea>
     <div class="two" style="margin-top:8px"><button id="load">Load this walk</button></div>
   </div>
 </div>

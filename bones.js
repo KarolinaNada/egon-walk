@@ -265,7 +265,8 @@ export function makeBonesView({ THREE, scene, camera, renderer, stage }) {
       scene.add(model);
       build();
     },
-    show(on) { if (model) model.visible = on; group.visible = on; },
+    show(on, shapes = on) { if (model) model.visible = on; group.visible = shapes; },
+    get meshes() { const l = []; if (model) model.traverse((o) => { if (o.isMesh) l.push(o); }); return l; },
     frame(doc, t) { const o = evalDoc(sk, doc, t); apply(o); draw(o); return o; },
     pickAt, screen, fromClip, shown,
     ends: () => ends,
