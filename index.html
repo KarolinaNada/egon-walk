@@ -30,7 +30,13 @@
     #panel { flex: 1 1 auto; max-width: none; border-left: none; border-top: 1px solid #444; }
   }
   .bar { position: absolute; left: 8px; right: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; z-index: 3000; }
-  .bar.top { top: 8px; } .bar.bottom { bottom: 8px; flex-wrap: nowrap; }
+  .bar.top { top: 8px; } .bar.bottom { bottom: 8px; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
+  .keys { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .keys button.small { background: rgba(74, 82, 87, 0.92); }
+  #said { display: block; margin-top: 4px; color: #a9e0a0; font-size: 15px; }
+  button.big { min-height: 64px; flex: 1 1 150px; font-weight: 600; }
+  body:not(.mine) .mine-only { display: none !important; }
+  body.mine .game-only { display: none !important; }
   .gap { flex: 1 1 auto; }
   button { font: inherit; color: #1d1d1d; background: #e9dcc2; border: 0; border-radius: 12px; padding: 0 16px;
     min-height: 48px; min-width: 48px; touch-action: manipulation; }
@@ -94,7 +100,7 @@
   body.pen .hd.small { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
   body.pen .hd b { font-size: 11px; }
   /* the timeline over one step */
-  #tl { position: relative; flex: 1 1 auto; height: 52px; min-width: 120px; touch-action: none; border-radius: 10px;
+  #tl { position: relative; flex: 0 0 52px; height: 52px; min-width: 120px; touch-action: none; border-radius: 10px;
     background: rgba(29, 33, 36, 0.85); }
   #tl .tick { position: absolute; top: 30px; width: 1px; height: 10px; background: #6a7378; }
   #tl .dot { position: absolute; top: 12px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%;
@@ -127,7 +133,7 @@
 <body class="mode-pose">
 <div id="app">
   <div id="stage">
-    <div id="ver">version 2026-12-11 09:37</div>
+    <div id="ver">version 2026-12-11 12:28</div>
     <div id="loading">Egon is coming ...</div>
     <canvas id="vidBox"></canvas>
     <div id="handles" class="pose-only bubbles-only"></div>
@@ -137,15 +143,25 @@
       <button data-view="above" class="small">Above</button>
       <button data-view="angle" class="small">Angle</button>
       <span class="gap"></span>
+      <button id="bEdit" class="small bones-only">Edit bones</button>
+      <button id="rBind2" class="rig-only">Bind the skin</button>
       <button id="undo" class="small pose-only">Undo</button>
       <button id="redo" class="small pose-only">Redo</button>
       <button id="moveTurn" class="pose-only">Move</button>
     </div>
-    <div id="info"><span id="speed"></span> <span id="warn"></span><span id="hint" class="pose-only"></span></div>
+    <div id="info"><span id="speed"></span> <span id="warn"></span><span id="hint" class="pose-only"></span><span id="said"></span></div>
     <div class="bar bottom">
-      <button id="play">Pause</button>
-      <button id="rate" class="small">Speed 1x</button>
-      <input id="scrub" class="slider-only" type="range" min="0" max="1000" value="0" aria-label="One step">
+      <div class="keys">
+        <button id="play">Pause</button>
+        <button id="rate" class="small">Speed 1x</button>
+        <input id="scrub" class="slider-only" type="range" min="0" max="1000" value="0" aria-label="One step">
+        <span class="gap pose-only"></span>
+        <!-- her wish 2026-12-11: the key buttons down here, no scrolling of the side panel -->
+        <button id="kDel" class="small pose-only">Delete key</button>
+        <button id="kCopy" class="small pose-only">Copy pose</button>
+        <button id="kPaste" class="small pose-only">Paste pose</button>
+        <button id="kMirror" class="small pose-only">Paste mirrored</button>
+      </div>
       <div id="tl" class="pose-only" aria-label="One step: the keys"></div>
     </div>
   </div>
@@ -158,41 +174,68 @@
     </div>
 
     <div class="rig-only">
-      <p class="note">Build your own skeleton on Egon, in Blender's order. This is the first part: the bones. Binding the skin to
-        them ("Parent with automatic weights") and posing come next.</p>
-      <h2>1. Draw the bones</h2>
+      <p class="note">Your own skeleton for Egon, in Blender's order: the bones, their names, the other side, then the skin.</p>
+      <h2>1. Start</h2>
+      <div class="two">
+        <button id="rEmpty" class="big">Start with no bones</button>
+        <button id="rExample" class="big">Put the bones in for me</button>
+      </div>
+      <p class="note">No bones: you draw every bone yourself. Put in for me: a simple skeleton is laid in him and you change it.
+        Either way Undo brings back what was there.</p>
+      <h2>2. Change the bones</h2>
       <div class="two">
         <button id="rAdd">Add bone</button>
         <button id="rExtrude">Extrude</button>
+        <button id="rCut" class="small">Cut in two</button>
+        <button id="rDelete" class="small">Delete bone</button>
       </div>
-      <p class="note">Add bone: drag on his body, from where the bone starts to where it ends. Extrude: the next bone grows from the
-        tip of the picked one. In the side view a bone lies in the middle of the body part under your pen.</p>
-      <h2>2. Name</h2>
+      <p class="note">Tap a bone to pick it. Drag the bone itself: the whole bone moves, with the bones that hang on it. Drag one
+        of its round ends: only that joint moves. Add bone: drag on his body from where the bone starts to where it ends.
+        Extrude: one more bone grows from the picked bone's tip. Cut in two: one more joint in its middle.</p>
+      <div class="two">
+        <button id="rSnap" class="small on">Connect joints that are close: on</button>
+        <button id="rJoinAll" class="small">Connect all close joints</button>
+        <button id="rLoose" class="small">Disconnect</button>
+      </div>
+      <p class="note">Connect on: drop a joint on another joint (it lights up green) and the two become one joint, in every
+        view; they stay together when you move either bone. Connect all close joints: repairs bones you drew before, all
+        at once. Disconnect: the picked bone lets go of the bone it hangs on.</p>
+      <h2>3. Name</h2>
       <div id="rPicked" class="note"></div>
       <div class="two"><input id="rName" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name"><button id="rNameSet" class="small">Set name</button></div>
       <div class="two" id="rNames" style="margin-top:8px"></div>
       <p class="note">Bones of his left side end in .L, as in Blender (in the side view you see his left side).</p>
-      <h2>3. Symmetrize</h2>
-      <div class="two"><button id="rSym">Symmetrize</button></div>
-      <p class="note">Every bone that ends in .L gets its twin .R on the other side.</p>
-      <h2>Other</h2>
-      <div class="two">
-        <button id="rParent" class="small">Parent (keep offset)</button>
-        <button id="rDelete" class="small">Delete bone</button>
-      </div>
-      <p class="note">Parent: a loose bone (a leg's first bone) is hung on another (the hips); it stays where it is.</p>
-      <h2>Start from</h2>
-      <div class="two"><button id="rEmpty" class="small">No bones</button><button id="rExample" class="small">Example: Egon's main bones</button></div>
+      <h2>4. Symmetrize</h2>
+      <div class="two"><button id="rSym">Symmetrize</button><button id="rParent" class="small">Parent (keep offset)</button></div>
+      <p class="note">Symmetrize: every bone that ends in .L gets its twin .R on the other side. Parent: a loose bone (a leg's
+        first bone) is hung on another (the hips); it stays where it is.</p>
+      <h2>5. Bind the skin</h2>
+      <div class="two"><button id="rBind" class="big">Bind the skin</button></div>
+      <div id="rBound" class="note"></div>
+      <p class="note">As Blender's "Parent with automatic weights": his skin is fastened to your bones. Then the Bones tab opens
+        and you pose your own skeleton, with keys. After you change bones here, bind again; your keys stay.</p>
     </div>
     <div class="bones-only">
-      <p class="note">The Egon that is in the game, with his bones as in Blender. Tap a bone, drag to turn it. What you pose here
-        can go straight into the game.</p>
+      <h2>Whose bones</h2>
+      <div class="two">
+        <button id="bGame" class="small">Egon's bones from the game</button>
+        <button id="bMine" class="small">My own bones</button>
+      </div>
+      <p class="note game-only">The Egon that is in the game, with his bones as in Blender. Tap a bone, drag to turn it. What you
+        pose here can go straight into the game. Edit bones (above Egon) opens the Rig tab: add or delete bones there.</p>
+      <p class="note mine-only">Egon on your own bones. Tap a bone, drag to turn it; a bone that hangs on nothing can also be
+        moved. Edit bones (above Egon) opens the Rig tab: add or delete bones there, then bind again.</p>
+      <div id="bStale" class="note mine-only" style="color:#ff9a7a"></div>
       <h2>Start from</h2>
       <div class="two" id="bStart"></div>
-      <p class="note">This replaces the keys you have now (Undo brings them back). His own moves come with a key on every second picture.</p>
+      <p class="note game-only">This replaces the keys you have now (Undo brings them back). His own moves come with a key on every second picture.</p>
+      <p class="note mine-only">This replaces the keys you have now (Undo brings them back). His moves from the game are fitted
+        to your bones by their names (Hips, Spine, Front upper leg.L ...); a bone with another name stands still.</p>
+      <div class="game-only">
       <h2>Show</h2>
       <div class="two"><button id="bMore" class="small">More bones</button></div>
       <p class="note">More bones: also the ears, every link of the neck and tail, the shoulder blades and the toes.</p>
+      </div>
     </div>
     <div class="pose-only bubbles-only">
       <p class="note">The first Egon, posed with circles: his legs follow the paws.</p>
@@ -206,14 +249,8 @@
       <p class="note">This replaces the keys you have now (Undo brings them back).</p>
     </div>
     <div class="pose-only">
-      <h2>Keys at this picture</h2>
-      <div class="two">
-        <button id="kDel" class="small">Delete key</button>
-        <button id="kCopy" class="small">Copy pose</button>
-        <button id="kPaste" class="small">Paste pose</button>
-      </div>
-      <div class="two" style="margin-top:8px"><button id="kMirror">Paste mirrored half a step later</button></div>
-      <p class="note">A walk is two mirrored halves: pose the left side, then copy it over to the right half a step later.</p>
+      <p class="note">The key buttons (Delete key, Copy pose, Paste pose, Paste mirrored) are under Egon now, by the timeline.
+        A walk is two mirrored halves: pose the left side, then paste it mirrored half a step later.</p>
       <h2>One step lasts</h2>
       <div class="step"><button id="fMinus">&minus;</button><span id="fNum"></span><button id="fPlus">+</button></div>
     </div>
@@ -269,7 +306,7 @@
     <div id="msg"></div>
     <textarea id="out" readonly placeholder="Your walk as text appears here."></textarea>
     <h2>Paste a walk</h2>
-    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONRIG1, EGONBONES1, EGONWALK2 or EGONWALK1)."></textarea>
+    <textarea id="paste" placeholder="Paste a walk here (it starts with EGONMINE1, EGONRIG1, EGONBONES1, EGONWALK2 or EGONWALK1)."></textarea>
     <div class="two" style="margin-top:8px"><button id="load">Load this walk</button></div>
   </div>
 </div>

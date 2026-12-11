@@ -15,7 +15,7 @@ export const NAMES = ["Hips", "Spine", "Chest", "Neck", "Head", "Jaw", "Tail", "
   "Front upper leg.L", "Front lower leg.L", "Front paw.L", "Hind upper leg.L", "Hind lower leg.L", "Hind paw.L"];
 const r4 = (v) => v.map((x) => +x.toFixed(4));
 export function toText(rig) {
-  return "EGONRIG1 " + JSON.stringify({ b: rig.bones.map((b) => [b.name, ...r4(b.head), ...r4(b.tail), b.parent, b.joined ? 1 : 0]) });
+  return "EGONRIG1 " + JSON.stringify({ b: rig.bones.map((b) => [b.name, ...r4(b.head), ...r4(b.tail), b.parent, b.loose ? 2 : b.joined ? 1 : 0]) });
 }
 export function fromText(text) {
   const s = String(text).trim();
@@ -23,7 +23,7 @@ export function fromText(text) {
   let o;
   try { o = JSON.parse(s.slice(9)); } catch (e) { throw new Error("The rig text is cut off or changed: copy it again, whole."); }
   const bones = (o.b || []).filter((b) => Array.isArray(b) && b.length >= 9 && b.slice(1, 8).every((x) => isFinite(+x)))
-    .map((b) => ({ name: String(b[0]).slice(0, 40), head: b.slice(1, 4).map(Number), tail: b.slice(4, 7).map(Number), parent: +b[7], joined: !!b[8] }));
+    .map((b) => ({ name: String(b[0]).slice(0, 40), head: b.slice(1, 4).map(Number), tail: b.slice(4, 7).map(Number), parent: +b[7], joined: +b[8] === 1, loose: +b[8] === 2 }));
   for (const b of bones) if (!(b.parent >= 0 && b.parent < bones.length)) { b.parent = -1; b.joined = false; }
   return { bones };
 }
@@ -51,7 +51,7 @@ export function symmetrize(rig) {
     const b = rig.bones[i], t = twinName(b.name);
     let k = at()[t];
     if (k === undefined) { rig.bones.push({ name: t, head: [0, 0, 0], tail: [0, 0, 0], parent: -1, joined: false }); k = rig.bones.length - 1; }
-    Object.assign(rig.bones[k], { head: flip(b.head), tail: flip(b.tail), joined: b.joined });
+    Object.assign(rig.bones[k], { head: flip(b.head), tail: flip(b.tail), joined: b.joined, loose: !!b.loose });
     made++;
   }
   for (const i of src) {               // the twins' parents: the parent's own twin, or the same middle bone
@@ -74,14 +74,24 @@ const under = (rig, i, k) => { for (let p = k; p >= 0; p = rig.bones[p].parent) 
 export function setParent(rig, child, parent) {
   if (child === parent || under(rig, child, parent)) return false;      // never its own child's child
   rig.bones[child].parent = parent;
-  const a = rig.bones[parent].tail, b = rig.bones[child].head;
-  rig.bones[child].joined = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.004;
+  rejoin(rig);
   return true;
 }
-// move a joint; bones joined to it move their end with it
-export function moveJoint(rig, i, part, to) {
-  const b = rig.bones[i];
-  if (part === "tail") {
+// ---- joints that are joined (her wish 2026-12-11: "when I put the bone joints close to each other, they will have to
+// connect"; her photo: joints put together in the side view lay at different depths). Two joints are joined when they
+// are at the very same place in all three directions; a bone's start on its parent's tip is Blender's "Connected".
+const near = (a, b, e = 1e-3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < e;
+export function rejoin(rig) {
+  for (const b of rig.bones) b.joined = b.parent >= 0 && !b.loose && near(b.head, rig.bones[b.parent].tail);
+}
+// move a joint. weld: every joint at the same place goes along (a start that was disconnected stays behind);
+// without: only the bones connected to it (parent's tip and its connected children)
+export function moveJoint(rig, i, part, to, weld = true) {
+  const b = rig.bones[i], old = b[part].slice();
+  if (weld && !(part === "head" && b.loose)) {
+    for (const c of rig.bones) for (const pt of ["head", "tail"])
+      if (near(c[pt], old) && !(pt === "head" && c.loose && c !== b)) c[pt] = to.slice();
+  } else if (part === "tail") {
     b.tail = to.slice();
     rig.bones.forEach((c) => { if (c.parent === i && c.joined) c.head = to.slice(); });
   } else {
@@ -91,14 +101,62 @@ export function moveJoint(rig, i, part, to) {
       rig.bones.forEach((c, k) => { if (k !== i && c.parent === b.parent && c.joined) c.head = to.slice(); });
     }
   }
+  rejoin(rig);
+}
+export function subtree(rig, i) {
+  const out = new Set([i]);
+  let grew = true;
+  while (grew) { grew = false; rig.bones.forEach((c, k) => { if (!out.has(k) && out.has(c.parent)) { out.add(k); grew = true; } }); }
+  return out;
+}
+// joint (i, part) was dropped on joint (k, kp): it takes that joint's exact place; a start on a tip becomes that
+// bone's connected child, a tip on a loose bone's start takes that bone as its child
+export function connect(rig, i, part, k, kp) {
+  const to = rig.bones[k][kp].slice();
+  if (part === "head") rig.bones[i].loose = false;
+  moveJoint(rig, i, part, to, true);
+  rig.bones[i][part] = to.slice();
+  if (part === "head") {
+    const order = kp === "tail" ? [k, ...rig.bones.keys()] : [...rig.bones.keys()];
+    for (const t of order) if (t !== i && near(rig.bones[t].tail, to) && setParent(rig, i, t)) break;
+  } else {
+    rig.bones.forEach((c, m) => { if (m !== i && c.parent < 0 && near(c.head, to)) { c.loose = false; setParent(rig, m, i); } });
+  }
+  rejoin(rig);
+}
+// a picked bone let go of its parent's tip (Blender's Disconnect Bone): it keeps its parent, its start moves alone
+export function disconnect(rig, i) { rig.bones[i].loose = true; rejoin(rig); }
+// every pair of joints that are close is joined at once (repairs a rig drawn before): closer than `d` m, or on top of
+// each other in the side view and less than `depth` m apart sideways; never a left bone with a right one
+export function connectAll(rig, d = 0.025, depth = 0.09) {
+  const J = [];
+  rig.bones.forEach((b, i) => { for (const part of ["head", "tail"]) J.push({ i, part, p: b[part] }); });
+  const side = (n) => (/\.L$/.test(n) ? 1 : /\.R$/.test(n) ? -1 : 0);
+  const root = J.map((_, k) => k), find = (k) => (root[k] === k ? k : (root[k] = find(root[k])));
+  let made = 0;
+  for (let a = 0; a < J.length; a++) for (let b = a + 1; b < J.length; b++) {
+    const A = J[a], B = J[b];
+    if (A.i === B.i || near(A.p, B.p)) continue;
+    if (side(rig.bones[A.i].name) * side(rig.bones[B.i].name) < 0) continue;
+    const flat = Math.hypot(A.p[1] - B.p[1], A.p[2] - B.p[2]), dx = Math.abs(A.p[0] - B.p[0]);
+    if (!(Math.hypot(flat, dx) < d || (flat < d * 0.6 && dx < depth))) continue;
+    if (find(a) !== find(b)) { root[find(b)] = find(a); made++; }
+  }
+  if (!made) return 0;
+  const groups = {};
+  J.forEach((j, k) => (groups[find(k)] = groups[find(k)] || []).push(j));
+  for (const g of Object.values(groups)) {
+    if (g.length < 2) continue;
+    const tip = g.find((j) => j.part === "tail"), to = (tip || g[0]).p.slice();
+    for (const j of g) { rig.bones[j.i][j.part] = to.slice(); if (j.part === "head") rig.bones[j.i].loose = false; }
+    if (tip) for (const j of g) if (j.part === "head" && j.i !== tip.i && rig.bones[j.i].parent !== tip.i) setParent(rig, j.i, tip.i);
+  }
+  rejoin(rig);
+  return made;
 }
 
-// ---- the view (the page only) ----
-export function makeRigView({ THREE, scene, camera, stage, layer }) {
-  let rig = { bones: [] }, picked = -1, bodies = [];
-  const group = new THREE.Group();
-  group.visible = false;
-  scene.add(group);
+// Blender's octahedral bones with a ball at each end, drawn from a list [{ a, b, name, on }] (also used by myrig.js)
+export function makeBoneShapes({ THREE, group, layer }) {
   const w = 0.1, P = [[0, 0, 0], [w, w, w], [w, w, -w], [-w, w, -w], [-w, w, w], [0, 1, 0]];
   const F = [[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 1, 4], [5, 1, 2], [5, 2, 3], [5, 3, 4], [5, 4, 1]];
   const pos = [];
@@ -122,11 +180,8 @@ export function makeRigView({ THREE, scene, camera, stage, layer }) {
     }
     return pool[k];
   }
-  const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), v3 = new THREE.Vector3();
-  let ghost = null;                                     // a bone being drawn: [head, tail]
-  function draw() {
-    const list = rig.bones.map((b, i) => ({ a: b.head, b: b.tail, name: b.name, on: i === picked }));
-    if (ghost) list.push({ a: ghost[0], b: ghost[1], name: "", on: true });
+  const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3();
+  function draw(list) {
     pool.forEach((s, k) => { const v = k < list.length; s.mesh.visible = v; s.balls[0].visible = s.balls[1].visible = v; });
     list.forEach((it, k) => {
       const s = shape(k), a = it.a, b = it.b;
@@ -148,6 +203,50 @@ export function makeRigView({ THREE, scene, camera, stage, layer }) {
       });
     });
   }
+  return { draw };
+}
+
+// move a whole bone (Blender's G): the bones that hang on it go along; it lets go of its parent's tip
+export function moveBone(rig, i, d) {
+  const go = (k) => {
+    const b = rig.bones[k];
+    b.head = b.head.map((x, c) => x + d[c]); b.tail = b.tail.map((x, c) => x + d[c]);
+    rig.bones.forEach((c, m) => { if (c.parent === k) go(m); });
+  };
+  go(i);
+  rejoin(rig);
+}
+// one more joint in the middle of a bone (Blender's Subdivide): returns the new bone's place in the list
+export function subdivide(rig, i) {
+  const b = rig.bones[i], mid = b.head.map((x, c) => (x + b.tail[c]) / 2);
+  rig.bones.push({ name: "", head: mid.slice(), tail: b.tail.slice(), parent: i, joined: true });
+  const k = rig.bones.length - 1;
+  rig.bones.forEach((c, m) => { if (m !== k && c.parent === i) c.parent = k; });
+  b.tail = mid;
+  rig.bones[k].name = freeName(rig, b.name);
+  return k;
+}
+
+// ---- the view (the page only) ----
+export function makeRigView({ THREE, scene, camera, stage, layer }) {
+  let rig = { bones: [] }, picked = -1, bodies = [];
+  const group = new THREE.Group();
+  group.visible = false;
+  scene.add(group);
+  const shapes = makeBoneShapes({ THREE, group, layer });
+  const v3 = new THREE.Vector3();
+  let ghost = null;                                     // a bone being drawn: [head, tail]
+  let mark = null;                                      // the joint a drop would join now: it lights up
+  const markBall = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), new THREE.MeshBasicMaterial({ color: 0x7dff8a, transparent: true, opacity: 0.85 }));
+  markBall.layers.set(layer); markBall.frustumCulled = false; markBall.visible = false;
+  group.add(markBall);
+  function draw() {
+    const list = rig.bones.map((b, i) => ({ a: b.head, b: b.tail, name: b.name, on: i === picked }));
+    if (ghost) list.push({ a: ghost[0], b: ghost[1], name: "", on: true });
+    shapes.draw(list);
+    markBall.visible = !!mark;
+    if (mark) markBall.position.set(mark[0], mark[1], mark[2]);
+  }
   function screen(p) {
     v3.set(p[0], p[1], p[2]).project(camera);
     return [(v3.x + 1) / 2 * stage.clientWidth, (1 - v3.y) / 2 * stage.clientHeight];
@@ -168,6 +267,16 @@ export function makeRigView({ THREE, scene, camera, stage, layer }) {
       if (d < bd) { bd = d; best = i; }
     });
     return best >= 0 ? { bone: best, part: "body" } : null;
+  }
+  // the joint nearest to a point of the picture, within `reach` px; skip(p, bone, part) leaves joints out
+  function jointNear(x, y, reach, skip) {
+    let best = null, bd = reach;
+    rig.bones.forEach((b, i) => { for (const part of ["tail", "head"]) {
+      if (skip && skip(b[part], i, part)) continue;
+      const s = screen(b[part]), d = Math.hypot(x - s[0], y - s[1]);
+      if (d < bd - 0.01) { bd = d; best = { bone: i, part, p: b[part].slice() }; }
+    } });
+    return best;
   }
   // the point in the MIDDLE of the body part under the pen (x, y in px of the stage); null where there is no body
   const ray = new THREE.Raycaster();
@@ -195,7 +304,8 @@ export function makeRigView({ THREE, scene, camera, stage, layer }) {
   }
 
   return {
-    group, draw, pickAt, inside, atDepth, screen,
+    group, draw, pickAt, inside, atDepth, screen, jointNear,
+    set mark(p) { mark = p; },
     get rig() { return rig; },
     set rig(r) { rig = r; if (picked >= rig.bones.length) picked = -1; },
     get picked() { return picked; },

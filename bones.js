@@ -77,7 +77,9 @@ export function evalDoc(sk, doc, t) {
   const { WR, WP } = fk(sk, R, T);
   return { R, T, WR, WP };
 }
-export function channelsOf(name) { return name === MOVER ? ["bone:" + name, "pos:" + name] : ["bone:" + name]; }
+// a bone that can also be moved: the hips of the game's Egon; in her own skeleton every bone that hangs on nothing
+export function isMover(name, sk) { return sk && sk.movers ? sk.movers.has(name) : name === MOVER; }
+export function channelsOf(name, sk) { return isMover(name, sk) ? ["bone:" + name, "pos:" + name] : ["bone:" + name]; }
 export function valueOf(sk, doc, ch, t) {
   const v = Rig.value(sk, doc, ch, t);
   return ch.startsWith("pos:") ? v.slice(0, 3) : v;
@@ -88,10 +90,15 @@ export function poseAt(sk, doc, t) {
   for (const ch in doc.ch) if (doc.ch[ch].length) out[ch] = valueOf(sk, doc, ch, t);
   return out;
 }
-export function mirrorPose(vals) {
+export function mirrorPose(vals, sk) {
   const out = {};
   for (const ch in vals) {
     const v = vals[ch], n = ch.slice(ch.indexOf(":") + 1);
+    if (sk && sk.mine) {               // her own skeleton: plain left <-> right by the names' .L / .R
+      const o = n.replace(/\.([LR])$/, (m, s) => "." + (s === "L" ? "R" : "L"));
+      out[ch.slice(0, ch.indexOf(":") + 1) + o] = ch.startsWith("pos:") ? [-v[0], v[1], v[2]] : qmirror(v);
+      continue;
+    }
     if (ch.startsWith("pos:")) { out[ch] = [-v[0], v[1], v[2]]; continue; }
     let q;
     if (n === "Head") q = qmul(qmirror(qmul(v, qinv(STRAIGHT))), STRAIGHT);

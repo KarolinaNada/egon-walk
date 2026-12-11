@@ -11,6 +11,7 @@ import * as Rig from "./rig.js";
 import { makeVideo } from "./video.js";
 import * as Bn from "./bones.js";
 import * as Rg from "./rigedit.js";
+import * as My from "./myrig.js";
 
 const $ = (id) => document.getElementById(id);
 // as an app on the iPad's home screen: every file kept for use without internet (sw.js). Where that is not allowed
@@ -38,7 +39,8 @@ try {
   }
 } catch (e) { /* fine */ }
 const query = new URLSearchParams(location.search);
-const KEY = "egon_walk_v1", KEY2 = "egon_walk_v2", KEYMODE = "egon_walk_mode", KEYB = "egon_bones_v1", KEYR = "egon_rig_v1";
+const KEY = "egon_walk_v1", KEY2 = "egon_walk_v2", KEYMODE = "egon_walk_mode", KEYB = "egon_bones_v1", KEYR = "egon_rig_v1",
+      KEYM = "egon_mine_v1", KEYBOUND = "egon_rig_bound_v1", KEYWHOSE = "egon_whose";
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* fine without */ } } };
 
@@ -49,7 +51,7 @@ const remember = () => store.set(KEY, toText(walk));
 
 // ---- which tab ----
 let mode = query.get("mode") || store.get(KEYMODE) || "pose";
-if (query.get("walk")) mode = query.get("walk").startsWith("EGONRIG1") ? "rig" : query.get("walk").startsWith("EGONBONES1") ? "bones" : query.get("walk").startsWith("EGONWALK2") ? "pose" : "sliders";
+if (query.get("walk")) mode = query.get("walk").startsWith("EGONRIG1") ? "rig" : query.get("walk").startsWith("EGONMINE1") ? "bones" : query.get("walk").startsWith("EGONBONES1") ? "bones" : query.get("walk").startsWith("EGONWALK2") ? "pose" : "sliders";
 if (query.get("walk") && mode === "sliders") walk = fromText(query.get("walk"));
 function setMode(m) {
   mode = m;
@@ -65,8 +67,7 @@ function setMode(m) {
   // the Bones view (#329): the Egon of the game with his bones as shapes, seen flat; the old Egon and his bubbles away
   // the Rig view (#329 step 2a): the same body standing still, with HER bones on it
   if (egon) egon.visible = !flatNow(m);
-  B.show(flatNow(m), m === "bones");
-  RV.show(m === "rig");
+  showFlat();
   if (m !== "rig") { rTool = "pick"; RV.ghost = null; }
   if (m === "rig") setPlaying(false);
   if (flatNow(m) !== was) { lens(flatNow(m)); view("side"); }
@@ -99,11 +100,28 @@ scene.add(sun);
 scene.traverse((o) => { if (o.isLight) o.layers.enableAll(); });
 const film = makeVideo({ stage, renderer, controls });     // #317: a film of a real dog to pose over
 const B = Bn.makeBonesView({ THREE, scene, camera, renderer, stage });    // #329: the Bones view
-let bdoc = null, bLoading = false;
-const bUndo = [], bRedo = [];
+let bLoading = false;
 const RV = Rg.makeRigView({ THREE, scene, camera, stage, layer: B.LAYER });    // #329 step 2a: her own bones
+// #329 step 2b: the Bones view poses either the game's Egon or Egon on HER bones (bound in the Rig view)
+const M = My.makeMineView({ THREE, scene, camera, stage, layer: B.LAYER });
+let whose = store.get(KEYWHOSE) === "mine" ? "mine" : "game";
+const mineOn = () => whose === "mine" && M.ready;
+const who = () => (mineOn() ? "mine" : "game");
+const A = () => (mineOn() ? M : B);                    // the skeleton the Bones view shows now
+const docs = { game: null, mine: null }, stacks = { game: [[], []], mine: [[], []] };
+const BD = { get d() { return docs[who()]; }, set d(v) { docs[who()] = v; } };
+const bU = () => stacks[who()][0], bR = () => stacks[who()][1];
+const emptyDoc = () => ({ v: 2, frames: 26, g: false, ch: {} });
+function showFlat() {
+  const fl = mode === "bones" || mode === "rig", mn = mode === "bones" && mineOn();
+  B.show(fl && !mn, mode === "bones" && !mn);
+  M.show(mn);
+  RV.show(mode === "rig");
+  document.body.classList.toggle("mine", mineOn());
+}
 const rUndo = [], rRedo = [];
 let rTool = "pick";                  // pick | add | extrude | parent
+let snapOn = store.get("egon_snap") !== "0";        // "Connect joints that are close" (her choice, on at first)
 const inRig = () => mode === "rig";
 
 // the ground: stripes across and lines along, moving under him as fast as his planted paws go back
@@ -197,14 +215,19 @@ function loadBones() {
   const ok = (gltf) => {
     B.start(gltf);
     let text = query.get("walk") && query.get("walk").startsWith("EGONBONES1") ? query.get("walk") : store.get(KEYB);
-    try { bdoc = text ? Bn.fromText(text) : null; } catch (e) { bdoc = null; }
-    if (!bdoc) bdoc = B.fromClip("stand", 2, true);
+    try { docs.game = text ? Bn.fromText(text) : null; } catch (e) { docs.game = null; }
+    if (!docs.game) docs.game = B.fromClip("stand", 2, true);
+    try { const t = store.get(KEYM); docs.mine = t ? Bn.fromText(t) : null; } catch (e) { docs.mine = null; }
     for (const n of B.clipNames) {
       const lab = { stand: "Standing still", walk: "His walk in the game", trot: "His trot", run: "His run", sit: "Sitting", bark: "Barking" }[n];
       if (!lab) continue;
       const b = document.createElement("button");
       b.textContent = lab;
-      b.addEventListener("click", () => { change(() => { bdoc = B.fromClip(n, 2, n === "stand"); }); phase = 0; setPlaying(false); B.picked = null; refreshButtons(); drawTimeline(); });
+      b.addEventListener("click", () => {
+        const d = B.fromClip(n, 2, n === "stand");
+        change(() => { BD.d = mineOn() ? toMine(d, M.sk) : d; });
+        phase = 0; setPlaying(false); A().picked = null; refreshButtons(); drawTimeline();
+      });
       $("bStart").appendChild(b);
     }
     RV.setBodies(B.meshes);
@@ -212,8 +235,11 @@ function loadBones() {
     try { if (rtext) RV.rig = Rg.fromText(rtext); } catch (e) { /* start empty */ }
     if (query.get("bone")) B.picked = query.get("bone");
     if (query.has("more")) B.more = true;
-    B.show(mode === "bones" || mode === "rig", mode === "bones");
+    showFlat();
     docChanged(false);
+    const mw = query.get("walk") && query.get("walk").startsWith("EGONMINE1") ? query.get("walk") : null;
+    if (mw) loadMine(mw);
+    else if (whose === "mine" && store.get(KEYBOUND)) bindSkin(store.get(KEYBOUND), false);
   };
   const bad = (err) => { say("The Egon of the game could not be loaded: " + (err && err.message || err)); bLoading = false; };
   fetch("./egon_shepherd_glb.txt").then((r) => r.ok ? r.text() : Promise.reject(new Error("no text model")))
@@ -222,7 +248,77 @@ function loadBones() {
     .catch(() => loader.load("./egon_shepherd.glb", ok, undefined, bad));
 }
 const inBones = () => mode === "bones";
-const cur = () => (inBones() ? bdoc : doc);              // the walk the timeline and the key buttons work on
+// the game's names -> the names "Put the bones in for me" gives (and Blender's .L / .R)
+const nice = (n) => {
+  const m = /^(Front|Hind)_(Upper|Lower|Pastern)_([LR])$/.exec(n);
+  if (m) return m[1] + " " + { Upper: "upper leg", Lower: "lower leg", Pastern: "paw" }[m[2]] + "." + m[3];
+  return { Neck1: "Neck", Tail1: "Tail" }[n] || n.replace(/_([LR])$/, ".$1");
+};
+// a walk of the game's Egon on her bones: by name; what she has no bone for is left out
+function toMine(d, sk2) {
+  const out = { v: 2, frames: d.frames, g: false, ch: {} };
+  for (const ch in d.ch) {
+    const k = ch.indexOf(":"), n = nice(ch.slice(k + 1));
+    if (sk2.byName[n] === undefined) continue;
+    if (ch.startsWith("pos:") && !sk2.movers.has(n)) continue;
+    out.ch[ch.slice(0, k + 1) + n] = d.ch[ch];
+  }
+  return out;
+}
+// "Parent with automatic weights": his skin on the bones of the Rig view (or of `text`), then the Bones view poses them
+let skinsAtRest = null, binding = false;
+async function bindSkin(text, open = true) {
+  if (!B.ready || binding) return;
+  const rig = Rg.fromText(text || Rg.toText(RV.rig));
+  if (!rig.bones.length) return say("There are no bones yet: draw some first, or tap Put the bones in for me.");
+  binding = true;
+  say("Binding the skin to " + rig.bones.length + " bones ...");
+  $("rBind").disabled = true;
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    if (!skinsAtRest) { B.frame(REST, 0); skinsAtRest = B.meshes.map((m) => My.restSkin(THREE, m)); }
+    const t0 = performance.now();
+    const w = await My.bind(rig, skinsAtRest, (i, n) => { say("Binding the skin: bone " + (i + 1) + " of " + n + " ..."); return new Promise((r) => setTimeout(r, 0)); });
+    const was = who();
+    M.start(rig, Rg.toText(rig), skinsAtRest, w);
+    store.set(KEYBOUND, M.text);
+    // her keys stay for the bones that are still there by name
+    const d = docs.mine || emptyDoc();
+    for (const ch in d.ch) if (M.sk.byName[ch.slice(ch.indexOf(":") + 1)] === undefined) delete d.ch[ch];
+    docs.mine = d;
+    whose = "mine"; store.set(KEYWHOSE, whose);
+    if (was !== "mine") stacks.mine = [[], []];
+    const none = rig.bones.filter((b, i) => !w.holds[i]).map((b) => b.name);
+    console.log("BOUND " + rig.bones.length + " bones, " + w.cubes + " cubes of " + (w.cube * 100).toFixed(1) + " cm, " + Math.round(performance.now() - t0) + " ms");
+    if (open) setMode("bones"); else { showFlat(); docChanged(false); }
+    say("The skin is bound to your " + rig.bones.length + " bones. Tap a bone and drag to pose it."
+      + (none.length ? " (No skin went to: " + none.join(", ") + ".)" : ""));
+  } catch (e) { console.error(e); say("The skin could not be bound: " + (e && e.message || e)); }
+  binding = false;
+  refreshButtons();
+}
+function setWhose(w) {
+  if (w === "mine" && !M.ready) {
+    if (store.get(KEYBOUND)) { bindSkin(store.get(KEYBOUND)); return; }
+    say("You have no skeleton of your own yet: make one in the Rig tab and tap Bind the skin.");
+    setMode("rig");
+    return;
+  }
+  whose = w; store.set(KEYWHOSE, w);
+  setPlaying(false); phase = 0;
+  showFlat(); docChanged(false); drawTimeline();
+}
+// her skeleton and its keys in one text (EGONMINE1): the rig and the walk
+const mineText = () => "EGONMINE1 " + JSON.stringify({ rig: M.text, walk: Bn.toText(docs.mine || emptyDoc()) });
+function loadMine(text) {
+  let o;
+  try { o = JSON.parse(String(text).trim().slice(10)); } catch (e) { throw new Error("The text is cut off or changed: copy it again, whole."); }
+  const r = Rg.fromText(o.rig), d = Bn.fromText(o.walk);
+  RV.rig = r; RV.picked = -1; store.set(KEYR, Rg.toText(r));
+  docs.mine = d; store.set(KEYM, Bn.toText(d));
+  bindSkin(Rg.toText(r));
+}
+const cur = () => (inBones() ? BD.d : doc);              // the walk the timeline and the key buttons work on
 
 function applyTo(map, out) {
   for (const j in map) {
@@ -391,9 +487,9 @@ function startPosing() {
   refreshButtons();
 }
 
-function snapshot() { return inRig() ? Rg.toText(RV.rig) : inBones() ? Bn.toText(bdoc) : Rig.toText2(doc); }
-function restore(text) { if (inRig()) RV.rig = Rg.fromText(text); else if (inBones()) bdoc = Bn.fromText(text); else doc = Rig.fromText2(text); }
-const undos = () => (inRig() ? rUndo : inBones() ? bUndo : undoStack), redos = () => (inRig() ? rRedo : inBones() ? bRedo : redoStack);
+function snapshot() { return inRig() ? Rg.toText(RV.rig) : inBones() ? Bn.toText(BD.d) : Rig.toText2(doc); }
+function restore(text) { if (inRig()) RV.rig = Rg.fromText(text); else if (inBones()) BD.d = Bn.fromText(text); else doc = Rig.fromText2(text); }
+const undos = () => (inRig() ? rUndo : inBones() ? bU() : undoStack), redos = () => (inRig() ? rRedo : inBones() ? bR() : redoStack);
 function docChanged(save = true) {
   if (inRig()) {
     if (save) store.set(KEYR, Rg.toText(RV.rig));
@@ -401,7 +497,7 @@ function docChanged(save = true) {
     return;
   }
   if (inBones()) {
-    if (save && bdoc) store.set(KEYB, Bn.toText(bdoc));
+    if (save && BD.d) store.set(mineOn() ? KEYM : KEYB, Bn.toText(BD.d));
     drawTimeline(); showInfo(); refreshButtons();
     return;
   }
@@ -432,6 +528,9 @@ function refreshButtons() {
   $("undo").disabled = !undos().length;
   $("redo").disabled = !redos().length;
   $("bMore").classList.toggle("on", B.more);
+  $("bGame").classList.toggle("on", !mineOn());
+  $("bMine").classList.toggle("on", mineOn());
+  $("bStale").textContent = mineOn() && M.text !== Rg.toText(RV.rig) ? "The bones in the Rig tab have changed since: tap Bind the skin there to pose the new ones." : "";
   rigButtons();
   $("moveTurn").textContent = turnMode ? "Turn" : "Move";
   $("moveTurn").classList.toggle("on", turnMode);
@@ -447,19 +546,19 @@ function hintText() {
   if (inRig()) {
     if (!B.ready) return "Egon's body is coming ...";
     const b = RV.rig.bones[RV.picked];
-    if (rTool === "add") return "Add bone: put the pen down where the bone starts and drag to where it ends.";
-    if (rTool === "extrude") return b ? "Extrude from " + b.name + ": drag, the next bone grows from its tip. Again for the one after. (Tap Extrude to stop.)" : "Pick a bone first, then Extrude.";
+    if (rTool === "add") return "ADD BONE IS ON: put the pen down where the bone starts and drag to where it ends.";
+    if (rTool === "extrude") return b ? "EXTRUDE IS ON: drag, one new bone grows from the tip of " + b.name + ". (Tap Extrude again to stop.)" : "Pick a bone first, then Extrude.";
     if (rTool === "parent") return b ? "Parent: now tap the bone that " + b.name + " should hang on." : "Pick a bone first.";
     if (!RV.rig.bones.length) return "No bones yet. Tap Add bone and draw the first one on his body (the hips are a good start).";
     if (!b) return "Tap a bone to pick it. One finger on empty space turns the view, two fingers zoom.";
-    return b.name + ": drag one of its two round ends to move it. Extrude grows the next bone from its tip.";
+    return b.name + ": drag the bone to move all of it, or one of its round ends to move that joint.";
   }
   if (inBones()) {
     if (!B.ready) return "The Egon of the game is coming ...";
-    const n = B.picked;
+    const n = A().picked, mv = n && Bn.isMover(n, A().sk);
     if (!n) return "Tap a bone to pick it. One finger on empty space turns the view, two fingers zoom.";
-    if (n === Bn.MOVER && !turnMode) return "Hips: drag to move the whole dog. (Tap Move to turn the hips instead.)";
-    return B.label(n) + ": drag to turn it about its joint." + (n === Bn.MOVER ? " (Tap Turn to go back to Move.)" : "");
+    if (mv && !turnMode) return A().label(n) + ": drag to move it" + (n === "Hips" ? " (the whole dog)" : "") + ". (Tap Move to turn it instead.)";
+    return A().label(n) + ": drag to turn it about its joint." + (mv ? " (Tap Turn to go back to Move.)" : "");
   }
   if (!picked) return "Tap a circle to pick a part. One finger on empty space turns the view, two fingers zoom.";
   const what = picked.label;
@@ -488,7 +587,7 @@ function showInfo() {
     return;
   }
   if (inBones()) {
-    $("speed").textContent = bdoc ? "The Egon of the game. One loop " + (bdoc.frames / Rig.FPS).toFixed(2) + " s." : "";
+    $("speed").textContent = BD.d ? (mineOn() ? "Egon on your own " + M.rig.bones.length + " bones. One loop " : "The Egon of the game. One loop ") + (BD.d.frames / Rig.FPS).toFixed(2) + " s." : "";
     $("hint").textContent = hintText();
     return;
   }
@@ -507,8 +606,8 @@ $("pSliders").addEventListener("click", () => startFrom(() => Rig.fromWalk(sk, w
 let clip = null;
 let bClip = null;
 function here() { return Rig.snap(cur(), phase); }
-const pickedChannels = () => (inBones() ? (B.picked ? Bn.channelsOf(B.picked) : null) : picked ? channelsOf(picked) : null);
-const pickedLabel = () => (inBones() ? (B.picked ? B.label(B.picked) : "") : picked ? picked.label : "");
+const pickedChannels = () => (inBones() ? (A().picked ? Bn.channelsOf(A().picked, A().sk) : null) : picked ? channelsOf(picked) : null);
+const pickedLabel = () => (inBones() ? (A().picked ? A().label(A().picked) : "") : picked ? picked.label : "");
 $("kDel").addEventListener("click", () => {
   const d = cur(), t = here(), chs = pickedChannels() || Object.keys(d.ch);
   let n = 0;
@@ -517,7 +616,7 @@ $("kDel").addEventListener("click", () => {
   say(n ? "Key deleted" + (pickedLabel() ? " for " + pickedLabel() + "." : " (all parts) at this picture.") : "No key here" + (pickedLabel() ? " for " + pickedLabel() : "") + ".");
 });
 $("kCopy").addEventListener("click", () => {
-  if (inBones()) bClip = Bn.poseAt(B.sk, bdoc, here()); else clip = Rig.poseAt(sk, doc, here());
+  if (inBones()) bClip = Bn.poseAt(A().sk, BD.d, here()); else clip = Rig.poseAt(sk, doc, here());
   say("Pose copied. Go to another picture and tap Paste pose.");
 });
 $("kPaste").addEventListener("click", () => {
@@ -527,7 +626,7 @@ $("kPaste").addEventListener("click", () => {
 });
 $("kMirror").addEventListener("click", () => {
   const t = here(), t2 = Rig.snap(cur(), t + 0.5);
-  const m = inBones() ? Bn.mirrorPose(Bn.poseAt(B.sk, bdoc, t)) : Rig.mirrorPose(Rig.poseAt(sk, doc, t));
+  const m = inBones() ? Bn.mirrorPose(Bn.poseAt(A().sk, BD.d, t), A().sk) : Rig.mirrorPose(Rig.poseAt(sk, doc, t));
   change(() => Rig.pastePose(cur(), m, t2));
   phase = t2; setPlaying(false);
   say("This pose, mirrored, is now a key half a step later (picture " + Math.round(t2 * cur().frames) + ").");
@@ -543,7 +642,23 @@ $("sGround").addEventListener("click", () => change(() => { doc.g = !doc.g; }));
 const setPen = (on) => { document.body.classList.toggle("pen", on); $("sPen").classList.toggle("on", on); store.set("egon_pen", on ? "1" : "0"); };
 setPen(store.get("egon_pen") !== "0");
 $("sPen").addEventListener("click", () => setPen(!document.body.classList.contains("pen")));
-function say(t) { $("msg").textContent = t; }
+// what just happened: in the side panel, and for a few seconds over Egon (the key buttons are down there now)
+let saidT = 0;
+function say(t) {
+  $("msg").textContent = t; $("said").textContent = t;
+  clearTimeout(saidT); saidT = setTimeout(() => { $("said").textContent = ""; }, 7000);
+}
+$("bGame").addEventListener("click", () => setWhose("game"));
+$("bMine").addEventListener("click", () => setWhose("mine"));
+// "Edit bones": to the Rig view with the skeleton she is posing (her own; else the game's main bones laid in)
+$("bEdit").addEventListener("click", () => {
+  if (!B.ready) return;
+  const had = RV.rig.bones.length;
+  setMode("rig");
+  if (mineOn() && M.text !== Rg.toText(RV.rig)) say("These are your bones as they are now (changed since you bound the skin).");
+  else if (!had) { putBonesIn(); say("Egon's main bones from the game are laid in: add, move or delete bones, then Bind the skin."); }
+  else say(whose === "mine" ? "Your bones: add, move or delete, then Bind the skin again." : "Your own bones (the game's Egon keeps his). Change them, then Bind the skin.");
+});
 
 // ---- dragging a handle ----
 const ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit = new THREE.Vector3();
@@ -652,18 +767,18 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 // ---- the Bones view (#329): tap a bone to pick it, drag to turn it (the hips also move) ----
 let bDrag = null;
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!inBones() || !B.ready || !bdoc || bDrag) return;
+  if (!inBones() || !A().ready || !BD.d || bDrag) return;
   const r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  const n = B.pickAt(x, y, e.pointerType === "touch" ? 30 : 22);
+  const n = A().pickAt(x, y, e.pointerType === "touch" ? 30 : 22);
   if (!n) return;                      // empty space: the view turns (and a plain tap lets go, below)
   controls.enabled = false;            // this listener runs before the view's own (capture), so the view stays still
-  B.picked = n;
+  A().picked = n;
   setPlaying(false);
   phase = here();
-  const o = Bn.evalDoc(B.sk, bdoc, phase), j = B.sk.byName[n];
+  const o = Bn.evalDoc(A().sk, BD.d, phase), j = A().sk.byName[n];
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
   plane.setFromNormalAndCoplanarPoint(dir, new THREE.Vector3(...o.WP[j]));
-  const joint = B.screen(o.WP[j]);
+  const joint = A().screen(o.WP[j]);
   bDrag = { n, id: e.pointerId, x, y, sx: e.clientX, sy: e.clientY, joint, start: snapshot(), t: phase, moved: false,
             axis: [dir.x, dir.y, dir.z], at: fingerAt(e), a0: Math.atan2(y - joint[1], x - joint[0]) };
   try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
@@ -673,21 +788,21 @@ window.addEventListener("pointermove", (e) => {
   if (!bDrag || e.pointerId !== bDrag.id) return;
   const d = bDrag, r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
-  if (!d.moved) { bUndo.push(d.start); if (bUndo.length > 200) bUndo.shift(); bRedo.length = 0; d.moved = true; }
+  if (!d.moved) { bU().push(d.start); if (bU().length > 200) bU().shift(); bR().length = 0; d.moved = true; }
   const base = Bn.fromText(d.start);
-  if (d.n === Bn.MOVER && !turnMode) {
+  if (Bn.isMover(d.n, A().sk) && !turnMode) {
     const P = fingerAt(e);
     if (!P || !d.at) return;
-    const v = Bn.valueOf(B.sk, base, "pos:" + d.n, d.t);
+    const v = Bn.valueOf(A().sk, base, "pos:" + d.n, d.t);
     Rig.setKey(base, "pos:" + d.n, d.t, [v[0] + P[0] - d.at[0], v[1] + P[1] - d.at[1], v[2] + P[2] - d.at[2]]);
-    Rig.setKey(base, "bone:" + d.n, d.t, Bn.valueOf(B.sk, base, "bone:" + d.n, d.t));
+    Rig.setKey(base, "bone:" + d.n, d.t, Bn.valueOf(A().sk, base, "bone:" + d.n, d.t));
   } else {
     // as Blender's R: the bone follows the pen round its joint, about the line of sight
     const a = Math.atan2(y - d.joint[1], x - d.joint[0]);
-    Rig.setKey(base, "bone:" + d.n, d.t, Bn.turned(B.sk, base, d.t, d.n, Rig.qaxis(d.axis, a - d.a0)));
-    if (d.n === Bn.MOVER) Rig.setKey(base, "pos:" + d.n, d.t, Bn.valueOf(B.sk, base, "pos:" + d.n, d.t));
+    Rig.setKey(base, "bone:" + d.n, d.t, Bn.turned(A().sk, base, d.t, d.n, Rig.qaxis(d.axis, a - d.a0)));
+    if (Bn.isMover(d.n, A().sk)) Rig.setKey(base, "pos:" + d.n, d.t, Bn.valueOf(A().sk, base, "pos:" + d.n, d.t));
   }
-  bdoc = base;
+  BD.d = base;
 });
 const bUp = (e) => {
   if (!bDrag || e.pointerId !== bDrag.id) return;
@@ -701,7 +816,7 @@ window.addEventListener("pointercancel", bUp);
 let bDown = null;
 renderer.domElement.addEventListener("pointerdown", (e) => { bDown = bDrag ? null : [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener("pointerup", (e) => {
-  if (bDown && inBones() && Math.hypot(e.clientX - bDown[0], e.clientY - bDown[1]) < 6 && B.picked) { B.picked = null; refreshButtons(); drawTimeline(); }
+  if (bDown && inBones() && Math.hypot(e.clientX - bDown[0], e.clientY - bDown[1]) < 6 && A().picked) { A().picked = null; refreshButtons(); drawTimeline(); }
   bDown = null;
 });
 
@@ -712,7 +827,17 @@ function rigButtons() {
   $("rAdd").classList.toggle("on", rTool === "add");
   $("rExtrude").classList.toggle("on", rTool === "extrude");
   $("rParent").classList.toggle("on", rTool === "parent");
-  for (const id of ["rExtrude", "rParent", "rDelete", "rNameSet"]) $(id).disabled = !b;
+  for (const id of ["rExtrude", "rParent", "rDelete", "rNameSet", "rCut"]) $(id).disabled = !b;
+  $("rSnap").classList.toggle("on", snapOn);
+  $("rSnap").textContent = "Connect joints that are close: " + (snapOn ? "on" : "off");
+  $("rLoose").disabled = !(b && b.joined);
+  $("rJoinAll").disabled = RV.rig.bones.length < 2;
+  $("rBind").disabled = binding || !RV.rig.bones.length;
+  $("rBind2").disabled = $("rBind").disabled;
+  const same = M.ready && M.text === Rg.toText(RV.rig);
+  $("rBind").textContent = M.ready && !same ? "Bind the skin again" : "Bind the skin";
+  $("rBound").textContent = !RV.rig.bones.length ? "No bones yet." : same ? "The skin is bound to these bones. Pose them in the Bones tab."
+    : M.ready ? "The bones have changed since the skin was bound: bind again to pose the new ones." : "The skin is not bound yet.";
   $("rSym").disabled = !RV.rig.bones.some((k) => /\.[LR]$/.test(k.name));
   $("rPicked").textContent = b ? "Picked: " + b.name + (b.parent >= 0 ? " (hangs on " + RV.rig.bones[b.parent].name + ")" : " (hangs on nothing)") : "No bone picked.";
   if (document.activeElement !== $("rName")) $("rName").value = b ? b.name : "";
@@ -728,6 +853,30 @@ $("rDelete").addEventListener("click", () => {
   change(() => { Rg.remove(RV.rig, RV.picked); RV.picked = -1; });
   rTool = "pick"; refreshButtons(); say(n + " deleted (Undo brings it back).");
 });
+$("rCut").addEventListener("click", () => {
+  if (RV.picked < 0) return;
+  const n = RV.rig.bones[RV.picked].name;
+  change(() => { RV.picked = Rg.subdivide(RV.rig, RV.picked); });
+  rTool = "pick"; refreshButtons(); say(n + " is two bones now; the new one is " + RV.rig.bones[RV.picked].name + ". Drag the joint between them.");
+});
+$("rBind").addEventListener("click", () => bindSkin());
+$("rBind2").addEventListener("click", () => bindSkin());
+$("rSnap").addEventListener("click", () => { snapOn = !snapOn; store.set("egon_snap", snapOn ? "1" : "0"); refreshButtons();
+  say(snapOn ? "On: a joint dropped on another joint joins it (the joint lights up green first)." : "Off: joints stay where you drop them."); });
+$("rLoose").addEventListener("click", () => {
+  if (RV.picked < 0) return;
+  const n = RV.rig.bones[RV.picked].name;
+  change(() => Rg.disconnect(RV.rig, RV.picked));
+  say(n + " is disconnected: its start moves by itself now. Drop it on a joint to connect it again.");
+});
+$("rJoinAll").addEventListener("click", () => {
+  let n = 0;
+  change(() => { n = Rg.connectAll(RV.rig); });
+  if (!n) { undos().pop(); refreshButtons(); }
+  say(n ? n + (n === 1 ? " pair of joints is" : " pairs of joints are") + " joined now, in every view." : "No joints lie close to each other without being joined.");
+});
+const snapReach = (e) => (e.pointerType === "touch" ? 26 : 18);
+const samePlace = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-3;
 $("rSym").addEventListener("click", () => {
   let n = 0;
   change(() => { n = Rg.symmetrize(RV.rig); });
@@ -736,7 +885,13 @@ $("rSym").addEventListener("click", () => {
 function nameIt(want) {
   want = String(want).trim().slice(0, 40);
   if (RV.picked < 0 || !want) return;
+  const old = RV.rig.bones[RV.picked].name;
   change(() => { RV.rig.bones[RV.picked].name = Rg.freeName(RV.rig, want, RV.picked); });
+  const now = RV.rig.bones[RV.picked].name, d = docs.mine;       // her keys go along with the new name
+  if (d && now !== old) {
+    for (const k of ["bone:", "pos:"]) if (d.ch[k + old]) { d.ch[k + now] = d.ch[k + old]; delete d.ch[k + old]; }
+    store.set(KEYM, Bn.toText(d));
+  }
   say("Named " + RV.rig.bones[RV.picked].name + ".");
 }
 for (const n of Rg.NAMES) {
@@ -747,17 +902,11 @@ for (const n of Rg.NAMES) {
 }
 $("rNameSet").addEventListener("click", () => { nameIt($("rName").value); $("rName").blur(); });
 $("rName").addEventListener("keydown", (e) => { if (e.key === "Enter") { nameIt($("rName").value); $("rName").blur(); } });
-$("rEmpty").addEventListener("click", () => { change(() => { RV.rig = { bones: [] }; RV.picked = -1; }); rTool = "pick"; refreshButtons(); say("All bones taken away (Undo brings them back)."); });
-// an example to look at and change: the main bones of the Egon in the game, with Blender-style names
-$("rExample").addEventListener("click", () => {
-  if (!B.ready) return;
+$("rEmpty").addEventListener("click", () => { change(() => { RV.rig = { bones: [] }; RV.picked = -1; }); rTool = "add"; refreshButtons(); say("No bones. Add bone is on: draw the first bone on his body (the hips are a good start)."); });
+// "Put the bones in for me": the main bones of the Egon in the game, with Blender-style names
+function putBonesIn() {
   const more = B.more; B.more = false; B.frame(REST, 0);
   const e = B.ends(), names = Object.keys(e), at = Object.fromEntries(names.map((n, i) => [n, i]));
-  const nice = (n) => {
-    const m = /^(Front|Hind)_(Upper|Lower|Pastern)_([LR])$/.exec(n);
-    if (m) return m[1] + " " + { Upper: "upper leg", Lower: "lower leg", Pastern: "paw" }[m[2]] + "." + m[3];
-    return { Neck1: "Neck", Tail1: "Tail" }[n] || n;
-  };
   const bones = names.map((n) => {
     let p = B.sk.parent[B.sk.byName[n]];
     while (p >= 0 && at[B.sk.nameOf[p]] === undefined) p = B.sk.parent[p];
@@ -766,7 +915,12 @@ $("rExample").addEventListener("click", () => {
   for (const b of bones) if (b.parent >= 0) b.joined = Math.hypot(...b.head.map((x, i) => x - bones[b.parent].tail[i])) < 0.004;
   B.more = more;
   change(() => { RV.rig = { bones }; RV.picked = -1; });
-  rTool = "pick"; refreshButtons(); say("The main bones of the Egon in the game, as an example. Change them or start empty.");
+  rTool = "pick"; refreshButtons();
+}
+$("rExample").addEventListener("click", () => {
+  if (!B.ready) return;
+  putBonesIn();
+  say("A simple skeleton is laid in. Move joints, add, cut or delete bones; then Bind the skin.");
 });
 let rDrag = null;
 renderer.domElement.addEventListener("pointerdown", (e) => {
@@ -778,9 +932,17 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
     rDrag = Object.assign({ id: e.pointerId, x, y, moved: false, start: snapshot() }, d);
     try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
   };
-  if (rTool === "add") return take({ kind: "new", head: RV.inside(x, y) || RV.atDepth(x, y, [0, 0.38, 0]), parent: -1 });
-  if (rTool === "extrude" && rig.bones[RV.picked]) return take({ kind: "new", head: rig.bones[RV.picked].tail.slice(), parent: RV.picked });
   const p = RV.pickAt(x, y, reach);
+  // the round ends of the picked bone always win, whatever tool is on (her words: "I can only extrude")
+  if (p && p.part !== "body" && rTool !== "parent") {
+    if (rTool !== "pick") { rTool = "pick"; refreshButtons(); }
+    return take({ kind: "joint", bone: p.bone, part: p.part, from: rig.bones[p.bone][p.part].slice() });
+  }
+  if (rTool === "add") {
+    const j = snapOn ? RV.jointNear(x, y, snapReach(e)) : null;          // a bone begun on a joint starts exactly there
+    return take({ kind: "new", head: j ? j.p : RV.inside(x, y) || RV.atDepth(x, y, [0, 0.38, 0]), parent: -1, headOn: j });
+  }
+  if (rTool === "extrude" && rig.bones[RV.picked]) return take({ kind: "new", head: rig.bones[RV.picked].tail.slice(), parent: RV.picked });
   if (rTool === "parent" && rig.bones[RV.picked]) {
     if (!p) return;
     const child = rig.bones[RV.picked].name, par = rig.bones[p.bone].name;
@@ -792,58 +954,91 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
     return take({ kind: "none" });
   }
   if (!p) return;                     // empty space: the view turns (and a plain tap lets go, below)
-  if (p.part === "body") { RV.picked = p.bone; refreshButtons(); return take({ kind: "none" }); }
-  take({ kind: "joint", bone: p.bone, part: p.part, from: rig.bones[p.bone][p.part].slice() });
+  // the bone itself: picked, and a drag moves the whole bone with what hangs on it (Blender's G)
+  RV.picked = p.bone; refreshButtons();
+  take({ kind: "bone", bone: p.bone, ref: rig.bones[p.bone].head.slice(), grab: RV.atDepth(x, y, rig.bones[p.bone].head) });
 }, true);
 window.addEventListener("pointermove", (e) => {
   if (!rDrag || e.pointerId !== rDrag.id || rDrag.kind === "none") return;
   const d = rDrag, r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  if (!d.moved && Math.hypot(x - d.x, y - d.y) < 4) return;
+  if (!d.moved && Math.hypot(x - d.x, y - d.y) < (d.kind === "bone" ? 8 : 4)) return;
   d.moved = true;
-  if (d.kind === "new") {
+  d.snap = null;
+  const sr = snapReach(e);
+  if (d.kind === "bone") {
+    const to = RV.atDepth(x, y, d.ref);
+    if (!to || !d.grab) return;
+    const base = Rg.fromText(d.start);
+    Rg.moveBone(base, d.bone, [to[0] - d.grab[0], to[1] - d.grab[1], to[2] - d.grab[2]]);
+    RV.rig = base;
+    if (snapOn) {                     // one of its two ends near a joint of another bone
+      const mine2 = Rg.subtree(base, d.bone);
+      for (const part of ["head", "tail"]) {
+        const s2 = RV.screen(base.bones[d.bone][part]);
+        const t = RV.jointNear(s2[0], s2[1], sr, (p, k) => mine2.has(k));
+        if (t && (!d.snap || Math.hypot(RV.screen(t.p)[0] - s2[0], RV.screen(t.p)[1] - s2[1]) < d.snap.px)) d.snap = { part, t, px: Math.hypot(RV.screen(t.p)[0] - s2[0], RV.screen(t.p)[1] - s2[1]) };
+      }
+    }
+  } else if (d.kind === "new") {
     d.tail = RV.atDepth(x, y, d.head) || d.tail;
+    if (snapOn && d.tail) { const t = RV.jointNear(x, y, sr, (p) => samePlace(p, d.head)); if (t) { d.snap = { part: "tail", t }; d.tail = t.p.slice(); } }
     if (d.tail) RV.ghost = [d.head, d.tail];
   } else {
-    const to = RV.atDepth(x, y, d.from);
+    const to = RV.atDepth(x, y, d.from);              // in this view's plane: its depth stays as it was
     if (!to) return;
     const base = Rg.fromText(d.start);
-    Rg.moveJoint(base, d.bone, d.part, to);
+    Rg.moveJoint(base, d.bone, d.part, to, snapOn);
     RV.rig = base;
+    if (snapOn) { const t = RV.jointNear(x, y, sr, (p, k) => samePlace(p, to) || k === d.bone); if (t) d.snap = { part: d.part, t }; }
   }
+  RV.mark = d.snap ? d.snap.t.p : null;
 });
 const rUp = (e) => {
   if (!rDrag || e.pointerId !== rDrag.id) return;
   const d = rDrag;
+  let joined = false;
   rDrag = null;
   controls.enabled = true;
-  RV.ghost = null;
+  RV.ghost = null; RV.mark = null;
   if (d.kind === "new") {
     const a = d.tail && RV.screen(d.head), b = d.tail && RV.screen(d.tail);
     if (!d.tail || Math.hypot(a[0] - b[0], a[1] - b[1]) < 10) { say("Drag a little further to draw a bone."); return; }
     change(() => {
       RV.rig.bones.push({ name: Rg.freeName(RV.rig, "Bone"), head: d.head.slice(), tail: d.tail.slice(), parent: d.parent, joined: d.parent >= 0 });
-      RV.picked = RV.rig.bones.length - 1;
+      const k = RV.picked = RV.rig.bones.length - 1;
+      if (d.headOn) Rg.connect(RV.rig, k, "head", d.headOn.bone, d.headOn.part);
+      if (d.snap) Rg.connect(RV.rig, k, "tail", d.snap.t.bone, d.snap.t.part);
+      Rg.rejoin(RV.rig);
     });
-    if (rTool === "add") rTool = "pick";            // after the first bone the next ones are extruded
-    say(d.parent >= 0 ? "Bone extruded. Name it, or drag again for the next one." : "Bone added. Name it, then Extrude the next one from its tip.");
+    joined = !!(d.headOn || d.snap);
+    rTool = "pick";                                 // one bone a tap: Extrude does not stay on (it trapped her)
+    say((d.parent >= 0 ? "Bone extruded. Name it. Tap Extrude again for the next one." : "Bone added. Name it. Extrude grows the next one from its tip.") + (joined ? " (Joined to the joint you drew it on.)" : ""));
     refreshButtons();
-  } else if (d.kind === "joint" && d.moved) {
+  } else if ((d.kind === "joint" || d.kind === "bone") && d.moved) {
     rUndo.push(d.start); if (rUndo.length > 200) rUndo.shift(); rRedo.length = 0;
+    if (d.snap) {                     // dropped on a joint: its exact place in all three directions, and joined
+      const rig = RV.rig, b = rig.bones[d.bone], t = d.snap.t;
+      if (d.kind === "bone") Rg.moveBone(rig, d.bone, t.p.map((x, c) => x - b[d.snap.part][c]));
+      Rg.connect(rig, d.bone, d.snap.part, t.bone, t.part);
+      say(b.name + " is joined to " + rig.bones[t.bone].name + " there (Undo takes it apart).");
+    }
     docChanged();
   }
 };
 window.addEventListener("pointerup", rUp);
 window.addEventListener("pointercancel", rUp);
-let rDown = null;
-renderer.domElement.addEventListener("pointerdown", (e) => { rDown = rDrag ? null : [e.clientX, e.clientY]; });
+let rDown = null, rTapped = false;
+renderer.domElement.addEventListener("pointerdown", (e) => { rTapped = !!rDrag; rDown = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener("pointerup", (e) => {
-  if (rDown && inRig() && rTool === "pick" && Math.hypot(e.clientX - rDown[0], e.clientY - rDown[1]) < 6 && RV.picked >= 0) { RV.picked = -1; refreshButtons(); }
+  if (rDown && inRig() && rTool === "pick" && Math.hypot(e.clientX - rDown[0], e.clientY - rDown[1]) < 6 && RV.picked >= 0 && !rTapped) { RV.picked = -1; refreshButtons(); }
   rDown = null;
 });
+window.__rig3 = () => RV.rig.bones.map((b) => [b.name, b.head, b.tail, b.parent, b.joined, !!b.loose]);
 window.__rig = () => RV.rig.bones.map((b) => [b.name, RV.screen(b.head), RV.screen(b.tail), b.parent, b.joined]);
 
 // for the test in a headless browser: where each bone is on the picture
-window.__bones = () => { const o = {}, e = B.ends(); for (const n in e) o[n] = [B.screen(e[n][0]), B.screen(e[n][1])]; return o; };
+window.__bones = () => { const o = {}, e = A().ends(); for (const n in e) o[n] = [A().screen(e[n][0]), A().screen(e[n][1])]; return o; };
+window.__state = () => ({ mode, whose, mine: mineOn(), binding, bound: M.ready ? M.rig.bones.length : 0, keys: BD.d ? Object.keys(BD.d.ch).length : 0 });
 
 // ---- the timeline over one step ----
 function drawTimeline() {
@@ -882,7 +1077,7 @@ $("tl").addEventListener("pointercancel", () => { tlDrag = null; });
 
 // ---- keep and load ----
 $("copy").addEventListener("click", () => {
-  const text = inRig() ? Rg.toText(RV.rig) : inBones() ? Bn.toText(bdoc) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
+  const text = inRig() ? Rg.toText(RV.rig) : inBones() ? (mineOn() ? mineText() : Bn.toText(BD.d)) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
   $("out").value = text;
   say("Here is your walk. Copy it from the box if it did not go to the clipboard.");
   try {
@@ -897,7 +1092,7 @@ let framed = true;
 try { framed = window.top !== window.self; } catch (e) { framed = true; }
 if (!framed) $("saveFile").style.display = "";
 $("saveFile").addEventListener("click", () => {
-  const text = inRig() ? Rg.toText(RV.rig) : inBones() ? Bn.toText(bdoc) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
+  const text = inRig() ? Rg.toText(RV.rig) : inBones() ? (mineOn() ? mineText() : Bn.toText(BD.d)) : mode === "pose" ? Rig.toText2(doc) : toText(walk);
   const d = new Date(), two = (n) => String(n).padStart(2, "0");
   const name = (inRig() ? "egon_rig_" : "egon_walk_") + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + "_" + two(d.getHours()) + two(d.getMinutes()) + ".txt";
   try {
@@ -912,7 +1107,10 @@ $("saveFile").addEventListener("click", () => {
 $("load").addEventListener("click", () => {
   const text = $("paste").value.trim();
   try {
-    if (text.startsWith("EGONRIG1")) {
+    if (text.startsWith("EGONMINE1")) {
+      if (!B.ready) { store.set(KEYMODE, "bones"); location.search = "?walk=" + encodeURIComponent(text); return; }
+      loadMine(text);
+    } else if (text.startsWith("EGONRIG1")) {
       const r = Rg.fromText(text);
       if (!B.ready) { store.set(KEYR, Rg.toText(r)); setMode("rig"); }
       else { setMode("rig"); change(() => { RV.rig = r; RV.picked = -1; }); }
@@ -920,8 +1118,8 @@ $("load").addEventListener("click", () => {
     } else if (text.startsWith("EGONBONES1")) {
       const d = Bn.fromText(text);
       if (!B.ready) { store.set(KEYB, Bn.toText(d)); setMode("bones"); }
-      else { setMode("bones"); change(() => { bdoc = d; }); }
-      say("Walk loaded in the Bones view.");
+      else { if (whose !== "game") setWhose("game"); setMode("bones"); change(() => { BD.d = d; }); }
+      say("Walk loaded in the Bones view (the game's Egon).");
     } else if (text.startsWith("EGONWALK2")) {
       const d = Rig.fromText2(text);
       const from = inBones();
@@ -963,7 +1161,7 @@ function frame(now) {
   last = now;
   controls.update();
   if (sk) {
-    const loopS = inRig() ? 1 : inBones() ? (bdoc ? bdoc.frames : 26) / Rig.FPS : mode === "pose" ? doc.frames / Rig.FPS : loopSeconds(walk);
+    const loopS = inRig() ? 1 : inBones() ? (BD.d ? BD.d.frames : 26) / Rig.FPS : mode === "pose" ? doc.frames / Rig.FPS : loopSeconds(walk);
     if (playing) {
       phase += dt * rate / loopS;
       while (phase >= 1) { phase -= 1; loops += 1; }
@@ -981,12 +1179,12 @@ function frame(now) {
       ghosts.forEach((g) => (g.g.visible = false));
       $("warn").textContent = "";
       metres = 0;
-      if (B.ready && bdoc) {
-        B.frame(bdoc, phase);
+      if (A().ready && BD.d) {
+        A().frame(BD.d, phase);
         const head = $("tlHead"), tl = $("tl");
         if (head && tl._x) {
-          head.style.left = tl._x(phase * bdoc.frames).toFixed(1) + "px";
-          $("tlNum").textContent = Math.round(phase * bdoc.frames) % bdoc.frames + " / " + bdoc.frames;
+          head.style.left = tl._x(phase * BD.d.frames).toFixed(1) + "px";
+          $("tlNum").textContent = Math.round(phase * BD.d.frames) % BD.d.frames + " / " + BD.d.frames;
         }
       }
     } else if (mode === "pose") {
